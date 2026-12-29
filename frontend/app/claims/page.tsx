@@ -10,6 +10,7 @@ import {
   getCachedData,
   setCachedData,
   type ClaimRecord,
+  type FoundItem,
   type VerificationAttemptResult,
 } from "@/lib/api";
 import { useAuth } from "@/hooks/use-auth";
@@ -21,6 +22,7 @@ function ClaimsContent() {
   const matchIdParam = searchParams.get("matchId");
 
   const [claims, setClaims] = useState<ClaimRecord[]>([]);
+  const [targetItem, setTargetItem] = useState<FoundItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [statement, setStatement] = useState("");
   const [creating, setCreating] = useState(false);
@@ -57,6 +59,24 @@ function ClaimsContent() {
     if (user) loadClaims();
     else if (!authLoading) setLoading(false);
   }, [user, authLoading, loadClaims]);
+
+  useEffect(() => {
+    if (!user || !foundItemIdParam) {
+      setTargetItem(null);
+      return;
+    }
+    let active = true;
+    apiFetch<FoundItem>(`/items/found/${foundItemIdParam}`)
+      .then((item) => {
+        if (active) setTargetItem(item);
+      })
+      .catch(() => {
+        if (active) setTargetItem(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, foundItemIdParam]);
 
   async function handleCreateClaim(e: React.FormEvent) {
     e.preventDefault();
@@ -171,10 +191,14 @@ function ClaimsContent() {
       )}
 
       {foundItemIdParam && (
-        <form onSubmit={handleCreateClaim} className="glass-card rounded-2xl p-6">
-          <h2 className="text-base font-semibold text-white">Start a claim for this matched item</h2>
+        <form onSubmit={handleCreateClaim} className="glass-card rounded-2xl border-white/25 p-6">
+          <h2 className="text-base font-semibold text-white">
+            Start a claim{targetItem ? `: ${targetItem.title}` : " for this matched item"}
+          </h2>
           <p className="mt-1 text-xs text-zinc-400">
-            Provide a brief statement describing why you believe this item is yours.
+            {targetItem
+              ? `Found at ${targetItem.found_location} · Click Submit claim below to load its verification questions.`
+              : "Provide a brief statement describing why you believe this item is yours."}
           </p>
           <textarea
             rows={2}
@@ -209,96 +233,123 @@ function ClaimsContent() {
           </p>
         </div>
       ) : (
-        <div className="space-y-4">
-          {claims.map((claim) => {
-            const isClaimant = user?.id === claim.claimant_id;
-            return (
-              <article key={claim.id} className="glass-card rounded-2xl p-6">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div>
-                    <span className="inline-flex items-center rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-200">
-                      {claim.status === "completed"
-                        ? isClaimant
-                          ? "Received"
-                          : "Returned"
-                        : claim.status.replace("_", " ")}
-                    </span>
-                    <h2 className="mt-2 text-lg font-semibold text-white">
-                      {claim.found_item_title ?? "Found item claim"}
-                    </h2>
-                    <p className="mt-1 text-xs text-zinc-400">
-                      Attempts used: {claim.attempt_count} / {claim.max_attempts}
-                      {claim.requires_admin_review && " · Admin review required"}
-                    </p>
-                  </div>
-
-                  {(claim.status === "verified" || claim.status === "completed") && (
-                    <div className="flex flex-wrap gap-2">
-                      <Link
-                        href={`/messages?claimId=${claim.id}`}
-                        className="btn-gradient inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold"
-                      >
-                        <MessageSquareLock className="h-3.5 w-3.5" />
-                        Open messages
-                      </Link>
-                      {claim.status !== "completed" && (
-                        <button
-                          type="button"
-                          onClick={() => handleMarkReturned(claim.id, isClaimant)}
-                          className="btn-outline-glass inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          {isClaimant ? "Mark received" : "Mark returned"}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {claim.cooldown_until && new Date(claim.cooldown_until) > new Date() && (
-                  <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
-                    <ShieldAlert className="h-4 w-4 shrink-0" />
-                    <span>
-                      Cooldown active until {new Date(claim.cooldown_until).toLocaleTimeString()}.
-                    </span>
-                  </div>
-                )}
-
-                {isClaimant &&
-                  claim.status === "pending_verification" &&
-                  claim.questions.length > 0 && (
-                    <div className="mt-4 space-y-3 border-t border-white/10 pt-4">
-                      <p className="text-xs font-semibold text-zinc-200">
-                        Answer the verification questions to prove ownership:
-                      </p>
-                      {claim.questions.map((q) => (
-                        <div key={q.id}>
-                          <label className="mb-1 block text-xs font-medium text-zinc-400">
-                            {q.prompt}
-                          </label>
-                          <input
-                            type="text"
-                            value={answerDrafts[claim.id]?.[q.id] ?? ""}
-                            onChange={(e) => updateAnswer(claim.id, q.id, e.target.value)}
-                            className="form-input px-3 py-2 text-sm"
-                            placeholder="Your answer"
-                          />
+        <div className="space-y-6">
+          {[
+            {
+              heading: "Active claims",
+              list: claims.filter(
+                (c) => !["completed", "rejected", "cancelled"].includes(c.status)
+              ),
+            },
+            {
+              heading: "Past / completed claims",
+              list: claims.filter((c) =>
+                ["completed", "rejected", "cancelled"].includes(c.status)
+              ),
+            },
+          ]
+            .filter((group) => group.list.length > 0)
+            .map((group) => (
+              <div key={group.heading} className="space-y-3">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                  {group.heading} ({group.list.length})
+                </h2>
+                {group.list.map((claim) => {
+                  const isClaimant = user?.id === claim.claimant_id;
+                  return (
+                    <article
+                      key={claim.id}
+                      className={`glass-card rounded-2xl p-6 ${
+                        claim.status === "completed" ? "opacity-80" : ""
+                      }`}
+                    >
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div>
+                          <span className="inline-flex items-center rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-200">
+                            {claim.status === "completed"
+                              ? isClaimant
+                                ? "Received"
+                                : "Returned"
+                              : claim.status.replace("_", " ")}
+                          </span>
+                          <h2 className="mt-2 text-lg font-semibold text-white">
+                            {claim.found_item_title ?? "Found item claim"}
+                          </h2>
+                          <p className="mt-1 text-xs text-zinc-400">
+                            Attempts used: {claim.attempt_count} / {claim.max_attempts}
+                            {claim.requires_admin_review && " · Admin review required"}
+                          </p>
                         </div>
-                      ))}
-                      <button
-                        type="button"
-                        disabled={verifyingId === claim.id}
-                        onClick={() => handleVerify(claim)}
-                        className="btn-gradient inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold"
-                      >
-                        {verifyingId === claim.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                        Submit answers for verification
-                      </button>
-                    </div>
-                  )}
-              </article>
-            );
-          })}
+
+                        {(claim.status === "verified" || claim.status === "completed") && (
+                          <div className="flex flex-wrap gap-2">
+                            <Link
+                              href={`/messages?claimId=${claim.id}`}
+                              className="btn-gradient inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold"
+                            >
+                              <MessageSquareLock className="h-3.5 w-3.5" />
+                              Open messages
+                            </Link>
+                            {claim.status !== "completed" && (
+                              <button
+                                type="button"
+                                onClick={() => handleMarkReturned(claim.id, isClaimant)}
+                                className="btn-outline-glass inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                {isClaimant ? "Mark received" : "Mark returned"}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {claim.cooldown_until && new Date(claim.cooldown_until) > new Date() && (
+                        <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+                          <ShieldAlert className="h-4 w-4 shrink-0" />
+                          <span>
+                            Cooldown active until {new Date(claim.cooldown_until).toLocaleTimeString()}.
+                          </span>
+                        </div>
+                      )}
+
+                      {isClaimant &&
+                        claim.status === "pending_verification" &&
+                        claim.questions.length > 0 && (
+                          <div className="mt-4 space-y-3 border-t border-white/10 pt-4">
+                            <p className="text-xs font-semibold text-zinc-200">
+                              Answer the verification questions to prove ownership:
+                            </p>
+                            {claim.questions.map((q) => (
+                              <div key={q.id}>
+                                <label className="mb-1 block text-xs font-medium text-zinc-400">
+                                  {q.prompt}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={answerDrafts[claim.id]?.[q.id] ?? ""}
+                                  onChange={(e) => updateAnswer(claim.id, q.id, e.target.value)}
+                                  className="form-input px-3 py-2 text-sm"
+                                  placeholder="Your answer"
+                                />
+                              </div>
+                            ))}
+                            <button
+                              type="button"
+                              disabled={verifyingId === claim.id}
+                              onClick={() => handleVerify(claim)}
+                              className="btn-gradient inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold"
+                            >
+                              {verifyingId === claim.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                              Submit answers for verification
+                            </button>
+                          </div>
+                        )}
+                    </article>
+                  );
+                })}
+              </div>
+            ))}
         </div>
       )}
     </div>

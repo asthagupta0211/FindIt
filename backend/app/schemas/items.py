@@ -131,20 +131,3 @@ class LostItemResponse(BaseModel):
 class MyItemsResponse(BaseModel):
     found_items: list[FoundItemResponse]
     lost_items: list[LostItemResponse]
-
-
-class SuggestQuestionsRequest(BaseModel):
-    title: str = Field(default="item", max_length=120)
-    category: str = Field(default="unknown", max_length=60)
-    public_description: Optional[str] = Field(default=None, max_length=1000)
-    private_notes: str = Field(..., min_length=5, max_length=1000)
-
-
-class SuggestedQuestion(BaseModel):
-    prompt: str
-    answer: str
-
-
-class SuggestQuestionsResponse(BaseModel):
-    model_name: str
-    questions: list[SuggestedQuestion]

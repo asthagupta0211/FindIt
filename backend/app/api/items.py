@@ -19,14 +19,8 @@ from app.schemas.items import (
     LostItemCreate,
     LostItemResponse,
     MyItemsResponse,
-    SuggestedQuestion,
-    SuggestQuestionsRequest,
-    SuggestQuestionsResponse,
 )
-from app.services.gemma_service import (
-    analyze_item_image_with_gemma,
-    suggest_verification_questions_with_gemma,
-)
+from app.services.gemma_service import analyze_item_image_with_gemma
 from app.services.image_service import (
     create_signed_image_url,
     upload_item_image,
@@ -194,29 +188,6 @@ async def analyze_item_photo(
     _require_college_id(current_user)
     data, content_type, _extension = await validate_image_upload(file)
     return analyze_item_image_with_gemma(data, content_type)
-
-
-@router.post(
-    "/suggest-questions",
-    response_model=SuggestQuestionsResponse,
-    status_code=status.HTTP_200_OK,
-)
-async def suggest_item_questions(
-    payload: SuggestQuestionsRequest,
-    current_user: dict = Depends(get_current_user),
-) -> SuggestQuestionsResponse:
-    """Use Google Gemma 4 to propose human-reviewable ownership verification questions."""
-    _require_college_id(current_user)
-    model_name, questions = suggest_verification_questions_with_gemma(
-        title=payload.title,
-        category=payload.category,
-        private_notes=payload.private_notes,
-        public_description=payload.public_description,
-    )
-    return SuggestQuestionsResponse(
-        model_name=model_name,
-        questions=[SuggestedQuestion(**q) for q in questions],
-    )
 
 
 @router.post(

@@ -15,7 +15,6 @@ import {
   type FoundItem,
 } from "@/lib/api";
 import { ItemImageUpload } from "@/components/item-image-upload";
-import { CampusZonePicker } from "@/components/campus-zone-map";
 import { useAuth } from "@/hooks/use-auth";
 
 const foundItemSchema = z.object({
@@ -52,8 +51,6 @@ export default function ReportFoundPage() {
   const [analyzing, setAnalyzing] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiAttributes, setAiAttributes] = useState<ExtractedItemAttributes | null>(null);
-  const [suggestingQuestions, setSuggestingQuestions] = useState(false);
-  const [suggestError, setSuggestError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
   const [createdItem, setCreatedItem] = useState<FoundItem | null>(null);
 
@@ -65,7 +62,6 @@ export default function ReportFoundPage() {
     handleSubmit,
     reset,
     setValue,
-    watch,
     formState: { errors, isSubmitting },
   } = useForm<FoundItemFormValues>({
     resolver: zodResolver(foundItemSchema),
@@ -79,50 +75,10 @@ export default function ReportFoundPage() {
     },
   });
 
-  const { fields, append, remove, replace } = useFieldArray({
+  const { fields, append, remove } = useFieldArray({
     control,
     name: "verification_questions",
   });
-
-  const currentLocation = watch("found_location");
-  const currentPrivateNotes = watch("private_notes");
-  const currentTitle = watch("title");
-  const currentCategory = watch("category");
-  const currentDescription = watch("description");
-
-  async function handleSuggestQuestions() {
-    if (!currentPrivateNotes || currentPrivateNotes.trim().length < 5) {
-      setSuggestError("Enter at least a short private identifying detail above first.");
-      return;
-    }
-    setSuggestError(null);
-    setSuggestingQuestions(true);
-    try {
-      const resp = await apiFetch<{ model_name: string; questions: { prompt: string; answer: string }[] }>(
-        "/items/suggest-questions",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            title: currentTitle || "item",
-            category: currentCategory || "unknown",
-            public_description: currentDescription || null,
-            private_notes: currentPrivateNotes.trim(),
-          }),
-        }
-      );
-      if (resp.questions.length) {
-        replace(resp.questions);
-      }
-    } catch (err) {
-      setSuggestError(
-        err instanceof ApiError
-          ? err.message
-          : "Could not suggest questions. Ensure Gemma 4 is available on the backend."
-      );
-    } finally {
-      setSuggestingQuestions(false);
-    }
-  }
 
   async function handleAnalyzeWithGemma() {
     if (!selectedFile) return;
@@ -358,12 +314,6 @@ export default function ReportFoundPage() {
             <label htmlFor="found_location" className="mb-1.5 block text-xs font-medium text-zinc-300">
               Campus location found *
             </label>
-            <div className="mb-2">
-              <CampusZonePicker
-                selected={currentLocation}
-                onSelect={(zone) => setValue("found_location", zone, { shouldValidate: true })}
-              />
-            </div>
             <input id="found_location" type="text" {...register("found_location")} placeholder="e.g., Central Library 2nd Floor" className="form-input px-3.5 py-2.5 text-sm" />
             {errors.found_location && <p className="mt-1 text-xs text-red-300">{errors.found_location.message}</p>}
           </div>
@@ -428,40 +378,20 @@ export default function ReportFoundPage() {
           />
 
           <div className="mt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-zinc-200">
                 Verification questions (scrypt hashed)
               </span>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={suggestingQuestions}
-                  onClick={handleSuggestQuestions}
-                  className="btn-gradient inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold"
-                >
-                  {suggestingQuestions ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  Suggest with Gemma 4
-                </button>
-                <button
-                  type="button"
-                  disabled={fields.length >= 5}
-                  onClick={() => append({ prompt: "", answer: "" })}
-                  className="btn-outline-glass inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium"
-                >
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  Add question
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled={fields.length >= 5}
+                onClick={() => append({ prompt: "", answer: "" })}
+                className="btn-outline-glass inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Add question
+              </button>
             </div>
-            {suggestError && (
-              <p role="alert" className="mt-2 text-xs text-amber-200">
-                {suggestError}
-              </p>
-            )}
 
             <div className="mt-3 space-y-3">
               {fields.map((field, index) => (

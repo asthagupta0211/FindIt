@@ -260,18 +260,6 @@ export interface CollegeAdminRecord {
   created_at: string;
 }
 
-export interface HandoverCodeResponse {
-  claim_id: string;
-  code: string;
-  qr_payload: string;
-  expires_note: string;
-}
-
-export interface SuggestQuestionsResponse {
-  model_name: string;
-  questions: { prompt: string; answer: string }[];
-}
-
 export const ITEM_CATEGORIES = [
   "electronics",
   "wallet",

@@ -16,18 +16,43 @@ const loginSchema = z.object({
 
 type LoginFormValues = z.infer<typeof loginSchema>;
 
+const DEMO_ACCOUNTS = [
+  {
+    label: "Demo Finder (Aarav)",
+    email: "finder.demo@parul.edu",
+    password: "FindItDemo@123",
+    roleHint: "Report found items & confirm pickup QR",
+  },
+  {
+    label: "Demo Owner (Priya)",
+    email: "owner.demo@parul.edu",
+    password: "FindItDemo@123",
+    roleHint: "Report lost items, claim & show pickup QR",
+  },
+] as const;
+
 export default function LoginPage() {
   const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [demoLoading, setDemoLoading] = useState<string | null>(null);
 
   const {
     register,
     handleSubmit,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
   });
+
+  async function handleDemoLogin(email: string, password: string) {
+    setValue("email", email);
+    setValue("password", password);
+    setDemoLoading(email);
+    await onSubmit({ email, password });
+    setDemoLoading(null);
+  }
 
   async function onSubmit(values: LoginFormValues) {
     setServerError(null);
@@ -141,6 +166,35 @@ export default function LoginPage() {
             Sign in
           </button>
         </form>
+
+        <div className="mt-6 border-t border-white/10 pt-5">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+            Instant Demo Accounts (Parul Institute)
+          </p>
+          <div className="mt-3 grid gap-2">
+            {DEMO_ACCOUNTS.map((acct) => (
+              <button
+                key={acct.email}
+                type="button"
+                disabled={isSubmitting || demoLoading !== null}
+                onClick={() => handleDemoLogin(acct.email, acct.password)}
+                className="btn-outline-glass flex items-center justify-between rounded-xl px-3.5 py-2.5 text-left"
+              >
+                <div>
+                  <p className="text-xs font-semibold text-zinc-100">{acct.label}</p>
+                  <p className="text-[11px] text-zinc-500">{acct.roleHint}</p>
+                </div>
+                {demoLoading === acct.email ? (
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-zinc-200" />
+                ) : (
+                  <span className="shrink-0 rounded-full border border-white/15 bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold text-zinc-200">
+                    Sign in
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
 
         <p className="mt-6 text-center text-sm text-zinc-400">
           New to FindIt?{" "}

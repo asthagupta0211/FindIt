@@ -2,27 +2,61 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Building2, CheckCircle2, Loader2, Shield, XCircle } from "lucide-react";
+import {
+  Building2,
+  CheckCircle2,
+  ClipboardList,
+  Loader2,
+  Package,
+  RefreshCw,
+  Shield,
+  Users,
+  XCircle,
+} from "lucide-react";
 import {
   apiFetch,
   ApiError,
+  type AdminItemModerationRow,
   type AdminOverviewStats,
+  type AdminUserItem,
   type AuditLogItem,
   type ClaimReviewItem,
   type CollegeAdminRecord,
 } from "@/lib/api";
 import { useAuth } from "@/hooks/use-auth";
 
+type AdminTab = "claims" | "users" | "items" | "colleges" | "logs";
+
+const ROLE_LABELS = {
+  student: "Student",
+  college_admin: "College Admin",
+  super_admin: "Super Admin",
+} as const;
+
+const MODERATION_STATUSES = [
+  "open",
+  "matched",
+  "claim_pending",
+  "returned",
+  "closed",
+  "removed",
+] as const;
+
 export default function AdminPage() {
   const { user, loading: authLoading } = useAuth();
   const isAdmin = user?.role === "college_admin" || user?.role === "super_admin";
   const isSuperAdmin = user?.role === "super_admin";
 
+  const [tab, setTab] = useState<AdminTab>("claims");
   const [stats, setStats] = useState<AdminOverviewStats | null>(null);
   const [queue, setQueue] = useState<ClaimReviewItem[]>([]);
+  const [users, setUsers] = useState<AdminUserItem[]>([]);
+  const [items, setItems] = useState<AdminItemModerationRow[]>([]);
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
   const [colleges, setColleges] = useState<CollegeAdminRecord[]>([]);
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -36,13 +70,17 @@ export default function AdminPage() {
     setLoading(true);
     setError(null);
     try {
-      const [statsResp, queueResp, logsResp] = await Promise.all([
+      const [statsResp, queueResp, usersResp, itemsResp, logsResp] = await Promise.all([
         apiFetch<AdminOverviewStats>("/admin/overview"),
         apiFetch<ClaimReviewItem[]>("/admin/claims/review-queue"),
+        apiFetch<AdminUserItem[]>("/admin/users"),
+        apiFetch<AdminItemModerationRow[]>("/admin/items"),
         apiFetch<AuditLogItem[]>("/admin/audit-logs"),
       ]);
       setStats(statsResp);
       setQueue(queueResp);
+      setUsers(usersResp);
+      setItems(itemsResp);
       setLogs(logsResp);
       if (isSuperAdmin) {
         const collegesResp = await apiFetch<CollegeAdminRecord[]>("/admin/colleges");
@@ -67,15 +105,89 @@ export default function AdminPage() {
   async function decideClaim(claimId: string, decision: "approved" | "rejected") {
     setError(null);
     setNotice(null);
+    setBusyId(claimId);
     try {
       await apiFetch(`/admin/claims/${claimId}/decision`, {
         method: "POST",
-        body: JSON.stringify({ decision }),
+        body: JSON.stringify({
+          decision,
+          review_notes: reviewNotes[claimId]?.trim() || null,
+        }),
+      });
+      setReviewNotes((prev) => {
+        const next = { ...prev };
+        delete next[claimId];
+        return next;
       });
       setNotice(`Claim ${decision} and recorded in audit log.`);
       await loadAdminData();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not update claim.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRoleChange(
+    targetUser: AdminUserItem,
+    nextRole: "student" | "college_admin" | "super_admin"
+  ) {
+    setError(null);
+    setNotice(null);
+    setBusyId(targetUser.id);
+    try {
+      await apiFetch(`/admin/users/${targetUser.id}/role`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          role: nextRole,
+          college_id: targetUser.college_id ?? null,
+        }),
+      });
+      setNotice(`Updated role for ${targetUser.full_name} to ${ROLE_LABELS[nextRole]}.`);
+      await loadAdminData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not update user role.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleToggleSuspend(targetUser: AdminUserItem) {
+    setError(null);
+    setNotice(null);
+    setBusyId(targetUser.id);
+    try {
+      const nextSuspended = !targetUser.is_suspended;
+      await apiFetch(`/admin/users/${targetUser.id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ is_suspended: nextSuspended }),
+      });
+      setNotice(
+        `${targetUser.full_name} ${nextSuspended ? "suspended" : "reactivated"}.`
+      );
+      await loadAdminData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not update user status.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleItemStatus(item: AdminItemModerationRow, nextStatus: string) {
+    setError(null);
+    setNotice(null);
+    setBusyId(`${item.kind}:${item.id}`);
+    try {
+      await apiFetch(`/admin/items/${item.kind}/${item.id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      setNotice(`Updated "${item.title}" to ${nextStatus.replace("_", " ")}.`);
+      await loadAdminData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not update item status.");
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -134,16 +246,37 @@ export default function AdminPage() {
     );
   }
 
+  const tabs: { id: AdminTab; label: string; count?: number; icon: typeof Shield }[] = [
+    { id: "claims", label: "Claims Queue", count: queue.length, icon: Shield },
+    { id: "users", label: "Users & Roles", count: users.length, icon: Users },
+    { id: "items", label: "Listings", count: items.length, icon: Package },
+    ...(isSuperAdmin
+      ? [{ id: "colleges" as AdminTab, label: "Colleges", count: colleges.length, icon: Building2 }]
+      : []),
+    { id: "logs", label: "Audit Logs", count: logs.length, icon: ClipboardList },
+  ];
+
   return (
     <div className="space-y-6">
-      <div>
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs font-semibold text-zinc-200">
-          <Shield className="h-3.5 w-3.5" />
-          {isSuperAdmin ? "Platform Super Admin" : "College Administrator"}
-        </span>
-        <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-          Administration Console
-        </h1>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs font-semibold text-zinc-200">
+            <Shield className="h-3.5 w-3.5" />
+            {isSuperAdmin ? "Platform Super Admin" : "College Administrator"}
+          </span>
+          <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+            Administration Console
+          </h1>
+        </div>
+        <button
+          type="button"
+          onClick={loadAdminData}
+          disabled={loading}
+          className="btn-outline-glass inline-flex items-center gap-1.5 self-start rounded-lg px-3.5 py-2 text-xs font-medium sm:self-auto"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          Refresh
+        </button>
       </div>
 
       {notice && (
@@ -157,84 +290,279 @@ export default function AdminPage() {
         </div>
       )}
 
+      {stats && (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          {[
+            { label: "Users", value: stats.users_count },
+            { label: "Lost items", value: stats.lost_items_count },
+            { label: "Found items", value: stats.found_items_count },
+            { label: "Claims to review", value: stats.claims_under_review_count },
+            { label: "Items returned", value: stats.returned_items_count },
+          ].map((metric) => (
+            <div key={metric.label} className="glass-card rounded-xl p-5">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                {metric.label}
+              </p>
+              <p className="mt-2 text-2xl font-bold text-white">{metric.value}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2 border-b border-white/10 pb-3">
+        {tabs.map(({ id, label, count, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+              tab === id
+                ? "border border-white/20 bg-white/[0.12] text-white"
+                : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
+            }`}
+          >
+            <Icon className="h-3.5 w-3.5" />
+            {label}
+            {typeof count === "number" && (
+              <span className="ml-0.5 rounded-full bg-white/10 px-1.5 py-0.5 text-[10px]">
+                {count}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
       {loading ? (
-        <p className="text-sm text-zinc-500">Loading metrics…</p>
+        <div className="flex items-center gap-2 py-8 text-sm text-zinc-400">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Loading administration data…
+        </div>
       ) : (
         <>
-          {stats && (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-              {[
-                { label: "Users", value: stats.users_count },
-                { label: "Lost items", value: stats.lost_items_count },
-                { label: "Found items", value: stats.found_items_count },
-                { label: "Claims to review", value: stats.claims_under_review_count },
-                { label: "Items returned", value: stats.returned_items_count },
-              ].map((metric) => (
-                <div key={metric.label} className="glass-card rounded-xl p-5">
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                    {metric.label}
-                  </p>
-                  <p className="mt-2 text-2xl font-bold text-white">{metric.value}</p>
+          {tab === "claims" && (
+            <div className="glass-card rounded-2xl p-6">
+              <h2 className="text-base font-semibold text-white">
+                Claims review queue ({queue.length})
+              </h2>
+              {queue.length === 0 ? (
+                <p className="mt-3 text-sm text-zinc-500">
+                  No claims currently awaiting manual review.
+                </p>
+              ) : (
+                <div className="mt-4 divide-y divide-white/10">
+                  {queue.map((claim) => (
+                    <div key={claim.id} className="space-y-3 py-4">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div>
+                          <p className="text-sm font-semibold text-white">
+                            {claim.found_item_title ?? "Found item"}{" "}
+                            <span className="font-normal text-zinc-500">·</span>{" "}
+                            {claim.claimant_name ?? "Student"}
+                          </p>
+                          <p className="mt-0.5 text-xs text-zinc-400">
+                            Status: {claim.status.replace("_", " ")} · Attempts: {claim.attempt_count}
+                            {claim.college_name ? ` · ${claim.college_name}` : ""}
+                            {claim.found_item_status ? ` · Item: ${claim.found_item_status}` : ""}
+                          </p>
+                          {claim.statement && (
+                            <p className="mt-1.5 rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs italic text-zinc-300">
+                              Claimant statement: &ldquo;{claim.statement}&rdquo;
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 gap-2">
+                          <button
+                            type="button"
+                            disabled={busyId === claim.id}
+                            onClick={() => decideClaim(claim.id, "approved")}
+                            className="btn-gradient inline-flex items-center gap-1 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === claim.id}
+                            onClick={() => decideClaim(claim.id, "rejected")}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-400/30 bg-red-500/10 px-3.5 py-1.5 text-xs font-semibold text-red-200 hover:bg-red-500/20"
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                            Reject
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        type="text"
+                        value={reviewNotes[claim.id] ?? ""}
+                        onChange={(e) =>
+                          setReviewNotes((prev) => ({ ...prev, [claim.id]: e.target.value }))
+                        }
+                        placeholder="Optional review note (saved in audit log & sent on rejection)…"
+                        className="form-input px-3 py-2 text-xs"
+                      />
+                    </div>
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
           )}
 
-          <div className="glass-card rounded-2xl p-6">
-            <h2 className="text-base font-semibold text-white">
-              Claims review queue ({queue.length})
-            </h2>
-            {queue.length === 0 ? (
-              <p className="mt-3 text-sm text-zinc-500">
-                No claims currently awaiting manual review.
+          {tab === "users" && (
+            <div className="glass-card rounded-2xl p-6">
+              <h2 className="text-base font-semibold text-white">
+                Users &amp; Permissions ({users.length})
+              </h2>
+              <p className="mt-1 text-xs text-zinc-400">
+                {isSuperAdmin
+                  ? "As Platform Super Admin, you can assign roles and suspend or reactivate accounts."
+                  : "As College Admin, you can suspend or reactivate student accounts in your college."}
               </p>
-            ) : (
-              <div className="mt-4 divide-y divide-white/10">
-                {queue.map((claim) => (
-                  <div
-                    key={claim.id}
-                    className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div>
-                      <p className="text-sm font-semibold text-white">
-                        {claim.found_item_title ?? "Found item"}{" "}
-                        <span className="font-normal text-zinc-500">·</span>{" "}
-                        {claim.claimant_name ?? "Student"}
-                      </p>
-                      <p className="mt-0.5 text-xs text-zinc-400">
-                        Status: {claim.status.replace("_", " ")} · Attempts: {claim.attempt_count}
-                      </p>
-                      {claim.statement && (
-                        <p className="mt-1 text-xs italic text-zinc-500">
-                          &ldquo;{claim.statement}&rdquo;
-                        </p>
-                      )}
-                    </div>
-                    <div className="flex shrink-0 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => decideClaim(claim.id, "approved")}
-                        className="btn-gradient inline-flex items-center gap-1 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Approve
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => decideClaim(claim.id, "rejected")}
-                        className="inline-flex items-center gap-1 rounded-lg border border-red-400/30 bg-red-500/10 px-3.5 py-1.5 text-xs font-semibold text-red-200 hover:bg-red-500/20"
-                      >
-                        <XCircle className="h-3.5 w-3.5" />
-                        Reject
-                      </button>
-                    </div>
-                  </div>
-                ))}
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-white/10 text-zinc-500">
+                    <tr>
+                      <th className="py-2 pr-4 font-medium">User</th>
+                      <th className="py-2 pr-4 font-medium">College</th>
+                      <th className="py-2 pr-4 font-medium">Role</th>
+                      <th className="py-2 pr-4 font-medium">Status</th>
+                      <th className="py-2 font-medium">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5 text-zinc-300">
+                    {users.map((u) => {
+                      const isSelf = u.id === user?.id;
+                      const canToggleSuspend =
+                        !isSelf && (isSuperAdmin || u.role === "student");
+                      return (
+                        <tr key={u.id}>
+                          <td className="py-3 pr-4">
+                            <p className="font-semibold text-white">{u.full_name}</p>
+                            <p className="text-[11px] text-zinc-500">{u.email}</p>
+                          </td>
+                          <td className="py-3 pr-4 text-zinc-400">
+                            {u.college_name ?? "Unassigned"}
+                          </td>
+                          <td className="py-3 pr-4">
+                            {isSuperAdmin && !isSelf ? (
+                              <select
+                                aria-label={`Role for ${u.full_name}`}
+                                disabled={busyId === u.id}
+                                value={u.role}
+                                onChange={(e) =>
+                                  handleRoleChange(
+                                    u,
+                                    e.target.value as "student" | "college_admin" | "super_admin"
+                                  )
+                                }
+                                className="form-input py-1 pl-2 pr-6 text-xs"
+                              >
+                                <option value="student">Student</option>
+                                <option value="college_admin">College Admin</option>
+                                <option value="super_admin">Super Admin</option>
+                              </select>
+                            ) : (
+                              <span className="rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-medium text-zinc-200">
+                                {ROLE_LABELS[u.role]}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 pr-4">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                u.is_suspended
+                                  ? "border border-red-400/30 bg-red-500/10 text-red-200"
+                                  : "border border-emerald-400/30 bg-emerald-500/10 text-emerald-200"
+                              }`}
+                            >
+                              {u.is_suspended ? "Suspended" : "Active"}
+                            </span>
+                          </td>
+                          <td className="py-3">
+                            {canToggleSuspend ? (
+                              <button
+                                type="button"
+                                disabled={busyId === u.id}
+                                onClick={() => handleToggleSuspend(u)}
+                                className="btn-outline-glass rounded-lg px-3 py-1 text-xs font-medium"
+                              >
+                                {u.is_suspended ? "Reactivate" : "Suspend"}
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-zinc-600">
+                                {isSelf ? "You" : "Protected"}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          {isSuperAdmin && (
+          {tab === "items" && (
+            <div className="glass-card rounded-2xl p-6">
+              <h2 className="text-base font-semibold text-white">
+                Listings moderation ({items.length})
+              </h2>
+              {items.length === 0 ? (
+                <p className="mt-3 text-sm text-zinc-500">No items found in scope.</p>
+              ) : (
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-white/10 text-zinc-500">
+                      <tr>
+                        <th className="py-2 pr-4 font-medium">Item</th>
+                        <th className="py-2 pr-4 font-medium">Type</th>
+                        <th className="py-2 pr-4 font-medium">Reporter</th>
+                        <th className="py-2 pr-4 font-medium">College</th>
+                        <th className="py-2 font-medium">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5 text-zinc-300">
+                      {items.map((item) => (
+                        <tr key={`${item.kind}-${item.id}`}>
+                          <td className="py-3 pr-4">
+                            <p className="font-semibold text-white">{item.title}</p>
+                            <p className="text-[11px] capitalize text-zinc-500">
+                              {item.category.replace("_", " ")}
+                              {item.is_high_value ? " · High value" : ""}
+                            </p>
+                          </td>
+                          <td className="py-3 pr-4 capitalize">{item.kind}</td>
+                          <td className="py-3 pr-4 text-zinc-400">
+                            {item.reporter_name ?? "Member"}
+                          </td>
+                          <td className="py-3 pr-4 text-zinc-400">
+                            {item.college_name ?? "—"}
+                          </td>
+                          <td className="py-3">
+                            <select
+                              aria-label={`Status for ${item.title}`}
+                              disabled={busyId === `${item.kind}:${item.id}`}
+                              value={item.status}
+                              onChange={(e) => handleItemStatus(item, e.target.value)}
+                              className="form-input py-1 pl-2 pr-6 text-xs capitalize"
+                            >
+                              {MODERATION_STATUSES.map((st) => (
+                                <option key={st} value={st}>
+                                  {st.replace("_", " ")}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === "colleges" && isSuperAdmin && (
             <div className="glass-card rounded-2xl p-6">
               <h2 className="flex items-center gap-2 text-base font-semibold text-white">
                 <Building2 className="h-4 w-4 text-zinc-200" />
@@ -283,35 +611,45 @@ export default function AdminPage() {
             </div>
           )}
 
-          <div className="glass-card rounded-2xl p-6">
-            <h2 className="text-base font-semibold text-white">Recent audit logs ({logs.length})</h2>
-            {logs.length === 0 ? (
-              <p className="mt-3 text-sm text-zinc-500">No audit records yet.</p>
-            ) : (
-              <div className="mt-3 overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-white/10 text-zinc-500">
-                    <tr>
-                      <th className="py-2 pr-4 font-medium">Action</th>
-                      <th className="py-2 pr-4 font-medium">Entity</th>
-                      <th className="py-2 font-medium">Timestamp</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/5 text-zinc-300">
-                    {logs.map((log) => (
-                      <tr key={log.id}>
-                        <td className="py-2 pr-4 font-medium text-white">{log.action}</td>
-                        <td className="py-2 pr-4">{log.entity_type}</td>
-                        <td className="py-2 text-zinc-500">
-                          {new Date(log.created_at).toLocaleString()}
-                        </td>
+          {tab === "logs" && (
+            <div className="glass-card rounded-2xl p-6">
+              <h2 className="text-base font-semibold text-white">Recent audit logs ({logs.length})</h2>
+              {logs.length === 0 ? (
+                <p className="mt-3 text-sm text-zinc-500">No audit records yet.</p>
+              ) : (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-white/10 text-zinc-500">
+                      <tr>
+                        <th className="py-2 pr-4 font-medium">Action</th>
+                        <th className="py-2 pr-4 font-medium">Actor</th>
+                        <th className="py-2 pr-4 font-medium">Entity</th>
+                        <th className="py-2 pr-4 font-medium">Details</th>
+                        <th className="py-2 font-medium">Timestamp</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+                    </thead>
+                    <tbody className="divide-y divide-white/5 text-zinc-300">
+                      {logs.map((log) => (
+                        <tr key={log.id}>
+                          <td className="py-2 pr-4 font-medium text-white">{log.action}</td>
+                          <td className="py-2 pr-4 text-zinc-300">{log.actor_name ?? "System"}</td>
+                          <td className="py-2 pr-4">{log.entity_type}</td>
+                          <td className="max-w-xs truncate py-2 pr-4 text-zinc-500">
+                            {Object.keys(log.details ?? {}).length
+                              ? JSON.stringify(log.details)
+                              : "—"}
+                          </td>
+                          <td className="py-2 text-zinc-500">
+                            {new Date(log.created_at).toLocaleString()}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
     </div>

@@ -3,6 +3,7 @@
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
+from app.core.config import get_settings
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -68,7 +69,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         logger.exception("Unhandled error on %s %s: %s", request.method, request.url.path, exc)
         origin = request.headers.get("origin")
         headers = {}
-        if origin:
+        if origin and origin.rstrip("/") in get_settings().cors_origin_list:
             headers["Access-Control-Allow-Origin"] = origin
             headers["Access-Control-Allow-Credentials"] = "true"
         return JSONResponse(

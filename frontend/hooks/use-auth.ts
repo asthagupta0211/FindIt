@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { apiFetch, type UserProfile } from "@/lib/api";
+import { apiFetch, ApiError, type UserProfile } from "@/lib/api";
 
 export function useAuth() {
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -20,7 +20,11 @@ export function useAuth() {
     try {
       const profile = await apiFetch<UserProfile>("/auth/me");
       setUser(profile);
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401 && typeof window !== "undefined") {
+        window.localStorage.removeItem("findit_access_token");
+        window.localStorage.removeItem("findit_refresh_token");
+      }
       setUser(null);
     } finally {
       setLoading(false);

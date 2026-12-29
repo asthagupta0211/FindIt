@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 
-MatchStatusUpdate = Literal["viewed", "dismissed"]
+MatchStatusUpdate = Literal["dismissed", "confirmed", "rejected"]
 
 
 class MatchItemSummary(BaseModel):

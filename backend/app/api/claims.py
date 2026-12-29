@@ -27,22 +27,34 @@ from app.services.verification_service import (
 router = APIRouter(prefix="/claims", tags=["Claims"])
 
 
-def _hydrate_claim(claim: dict, include_questions: bool = True) -> ClaimResponse:
+def _hydrate_claim(
+    claim: dict,
+    include_questions: bool = True,
+    found_titles: dict[str, str] | None = None,
+    questions_map: dict[str, list[VerificationQuestionPrompt]] | None = None,
+) -> ClaimResponse:
     settings = get_settings()
-    admin_client = get_supabase_admin_client()
-    found_resp = (
-        admin_client.table(Tables.FOUND_ITEMS)
-        .select("title")
-        .eq("id", claim["found_item_id"])
-        .maybe_single()
-        .execute()
-    )
-    found_title = found_resp.data.get("title") if (found_resp and found_resp.data) else None
-    questions = (
-        [VerificationQuestionPrompt(**q) for q in get_question_prompts(str(claim["found_item_id"]))]
-        if include_questions
-        else []
-    )
+    fid = str(claim["found_item_id"])
+    if found_titles is not None:
+        found_title = found_titles.get(fid)
+    else:
+        admin_client = get_supabase_admin_client()
+        found_resp = (
+            admin_client.table(Tables.FOUND_ITEMS)
+            .select("title")
+            .eq("id", fid)
+            .maybe_single()
+            .execute()
+        )
+        found_title = found_resp.data.get("title") if (found_resp and found_resp.data) else None
+
+    if not include_questions:
+        questions: list[VerificationQuestionPrompt] = []
+    elif questions_map is not None:
+        questions = questions_map.get(fid, [])
+    else:
+        questions = [VerificationQuestionPrompt(**q) for q in get_question_prompts(fid)]
+
     return ClaimResponse(
         id=claim["id"],
         college_id=claim["college_id"],
@@ -52,7 +64,7 @@ def _hydrate_claim(claim: dict, include_questions: bool = True) -> ClaimResponse
         claimant_id=claim["claimant_id"],
         match_id=claim.get("match_id"),
         status=claim["status"],
-        statement=claim.get("admin_notes"),
+        statement=claim.get("claimant_statement"),
         requires_admin_review=bool(claim.get("requires_admin_review", False)),
         attempt_count=int(claim.get("attempt_count", 0)),
         max_attempts=int(claim.get("max_attempts") or settings.verification_max_attempts),
@@ -124,6 +136,7 @@ async def create_claim(
                 "claimant_id": user_id,
                 "match_id": str(payload.match_id) if payload.match_id else None,
                 "status": initial_status,
+                "claimant_statement": payload.statement.strip() if payload.statement and payload.statement.strip() else None,
                 "requires_admin_review": manual_review,
                 "max_attempts": get_settings().verification_max_attempts,
             }
@@ -133,15 +146,33 @@ async def create_claim(
     if not resp.data:
         raise AppError("Failed to create claim.", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    created_claim = resp.data[0]
     create_notification(
         user_id=str(found_item["finder_id"]),
         college_id=college_id,
         notification_type="claim_requested",
         title="New claim submitted on a found item",
         body="A student submitted a claim for an item you reported as found.",
-        metadata={"claim_id": str(resp.data[0]["id"]), "found_item_id": str(payload.found_item_id)},
+        metadata={"claim_id": str(created_claim["id"]), "found_item_id": str(payload.found_item_id)},
     )
-    return _hydrate_claim(resp.data[0], include_questions=True)
+    if initial_status == ClaimStatus.UNDER_REVIEW.value:
+        admins_resp = (
+            admin_client.table(Tables.USER_PROFILES)
+            .select("id")
+            .eq("is_suspended", False)
+            .or_(f"role.eq.super_admin,and(role.eq.college_admin,college_id.eq.{college_id})")
+            .execute()
+        )
+        for admin_row in admins_resp.data or []:
+            create_notification(
+                user_id=str(admin_row["id"]),
+                college_id=college_id,
+                notification_type="admin_notice",
+                title="Claim awaiting admin review",
+                body="A new claim requires administrator review before messaging unlocks.",
+                metadata={"claim_id": str(created_claim["id"]), "found_item_id": str(payload.found_item_id)},
+            )
+    return _hydrate_claim(created_claim, include_questions=True)
 
 
 @router.get("/my", response_model=list[ClaimResponse])
@@ -178,7 +209,50 @@ async def list_my_claims(
     sorted_claims = sorted(
         claim_map.values(), key=lambda x: str(x.get("created_at", "")), reverse=True
     )
-    return [_hydrate_claim(c, include_questions=str(c["claimant_id"]) == user_id) for c in sorted_claims]
+    if not sorted_claims:
+        return []
+
+    all_found_ids = list({str(c["found_item_id"]) for c in sorted_claims})
+    titles_resp = (
+        admin_client.table(Tables.FOUND_ITEMS)
+        .select("id, title")
+        .in_("id", all_found_ids)
+        .execute()
+    )
+    found_titles = {str(r["id"]): r["title"] for r in (titles_resp.data or [])}
+
+    claimant_found_ids = list(
+        {str(c["found_item_id"]) for c in sorted_claims if str(c["claimant_id"]) == user_id}
+    )
+    questions_map: dict[str, list[VerificationQuestionPrompt]] = {}
+    if claimant_found_ids:
+        q_resp = (
+            admin_client.table(Tables.ITEM_PRIVATE_DETAILS)
+            .select("id, found_item_id, prompt_label, created_at")
+            .in_("found_item_id", claimant_found_ids)
+            .eq("is_required", True)
+            .order("created_at", desc=False)
+            .execute()
+        )
+        counts: dict[str, int] = {}
+        for q in q_resp.data or []:
+            fid = str(q["found_item_id"])
+            counts[fid] = counts.get(fid, 0) + 1
+            questions_map.setdefault(fid, []).append(
+                VerificationQuestionPrompt(
+                    id=q["id"], prompt=q["prompt_label"], question_order=counts[fid]
+                )
+            )
+
+    return [
+        _hydrate_claim(
+            c,
+            include_questions=str(c["claimant_id"]) == user_id,
+            found_titles=found_titles,
+            questions_map=questions_map,
+        )
+        for c in sorted_claims
+    ]
 
 
 @router.post("/{claim_id}/verify", response_model=VerificationAttemptResult)
@@ -265,6 +339,20 @@ async def mark_item_returned(
             "completed_at": datetime.now(timezone.utc).isoformat(),
         }
     ).eq("id", str(claim_id)).execute()
+
+    try:
+        admin_client.table(Tables.AUDIT_LOGS).insert(
+            {
+                "college_id": str(claim["college_id"]),
+                "actor_id": uid,
+                "action": "item_returned",
+                "target_table": "claims",
+                "target_id": str(claim_id),
+                "details": {"found_item_id": str(claim["found_item_id"])},
+            }
+        ).execute()
+    except Exception:
+        pass
 
     for recipient in {finder_id, str(claim["claimant_id"])}:
         if recipient:

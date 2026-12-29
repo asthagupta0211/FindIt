@@ -227,12 +227,15 @@ export interface AdminOverviewStats {
 export interface ClaimReviewItem {
   id: string;
   college_id: string;
+  college_name?: string | null;
   found_item_id: string;
   found_item_title?: string | null;
+  found_item_status?: string | null;
   claimant_id: string;
   claimant_name?: string | null;
   status: string;
   statement?: string | null;
+  review_notes?: string | null;
   attempt_count: number;
   requires_admin_review: boolean;
   created_at: string;
@@ -242,10 +245,39 @@ export interface AuditLogItem {
   id: string;
   college_id?: string | null;
   actor_id?: string | null;
+  actor_name?: string | null;
   action: string;
   entity_type: string;
   entity_id?: string | null;
   details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AdminUserItem {
+  id: string;
+  email: string;
+  full_name: string;
+  role: "student" | "college_admin" | "super_admin";
+  college_id?: string | null;
+  college_name?: string | null;
+  student_id?: string | null;
+  department?: string | null;
+  email_verified: boolean;
+  is_suspended: boolean;
+  created_at?: string | null;
+}
+
+export interface AdminItemModerationRow {
+  id: string;
+  kind: "lost" | "found";
+  college_id: string;
+  college_name?: string | null;
+  reporter_id: string;
+  reporter_name?: string | null;
+  title: string;
+  category: string;
+  status: string;
+  is_high_value: boolean;
   created_at: string;
 }
 

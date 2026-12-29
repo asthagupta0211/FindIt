@@ -63,9 +63,6 @@ class FoundItemCreate(BaseModel):
         default_factory=list, max_length=5
     )
 
-    # Optional user-verified attributes returned by Gemma 4 analysis
-    ai_features: Optional[ExtractedItemAttributes] = None
-
 
 class LostItemCreate(BaseModel):
     title: str = Field(..., min_length=2, max_length=120)

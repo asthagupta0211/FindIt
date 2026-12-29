@@ -46,6 +46,17 @@ _AUTH_CACHE: dict[str, tuple[float, dict]] = {}
 _AUTH_CACHE_TTL_SECONDS = 30.0
 
 
+def invalidate_user_auth_cache(user_id: str | None = None) -> None:
+    """Immediately evict cached auth profiles after role/status/college changes."""
+    if not user_id:
+        _AUTH_CACHE.clear()
+        return
+    target = str(user_id)
+    stale_keys = [k for k, (_exp, prof) in _AUTH_CACHE.items() if str(prof.get("id")) == target]
+    for k in stale_keys:
+        _AUTH_CACHE.pop(k, None)
+
+
 async def get_current_user(authorization: str | None = Header(default=None)) -> dict:
     """Validate Supabase JWT Bearer token and return the authenticated user profile."""
     if not authorization or not authorization.lower().startswith("bearer "):
@@ -75,7 +86,7 @@ async def get_current_user(authorization: str | None = Header(default=None)) -> 
     profile_resp = (
         admin_client.table("users")
         .select(
-            "id, email, full_name, role, college_id, student_id_code, email_verified, is_suspended, avatar_url"
+            "id, email, full_name, role, college_id, student_id_code, department, email_verified, is_suspended, avatar_url"
         )
         .eq("id", str(auth_user.id))
         .maybe_single()

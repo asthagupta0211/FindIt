@@ -116,6 +116,7 @@ async def register_student(payload: RegisterRequest) -> MessageResponse:
                 "email": payload.email.lower(),
                 "full_name": payload.full_name.strip(),
                 "student_id_code": payload.student_id.strip() if payload.student_id else None,
+                "department": payload.department.strip() if payload.department else None,
                 "role": UserRole.STUDENT.value,
                 "email_verified": auto_confirm,
                 "is_suspended": False,
@@ -166,7 +167,7 @@ async def login(payload: LoginRequest) -> AuthSessionResponse:
     profile_resp = (
         admin_client.table(Tables.USER_PROFILES)
         .select(
-            "id, email, full_name, role, college_id, student_id_code, email_verified, is_suspended"
+            "id, email, full_name, role, college_id, student_id_code, department, email_verified, is_suspended"
         )
         .eq("id", str(auth_user.id))
         .maybe_single()

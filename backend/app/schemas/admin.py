@@ -19,12 +19,15 @@ class AdminOverviewStats(BaseModel):
 class ClaimReviewItem(BaseModel):
     id: UUID
     college_id: UUID
+    college_name: Optional[str] = None
     found_item_id: UUID
     found_item_title: Optional[str] = None
+    found_item_status: Optional[str] = None
     claimant_id: UUID
     claimant_name: Optional[str] = None
     status: str
     statement: Optional[str] = None
+    review_notes: Optional[str] = None
     attempt_count: int = 0
     requires_admin_review: bool = False
     created_at: datetime
@@ -39,11 +42,54 @@ class AuditLogResponse(BaseModel):
     id: UUID
     college_id: Optional[UUID] = None
     actor_id: Optional[UUID] = None
+    actor_name: Optional[str] = None
     action: str
     entity_type: str
     entity_id: Optional[UUID] = None
     details: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+
+
+class AdminUserItem(BaseModel):
+    id: UUID
+    email: str
+    full_name: str
+    role: Literal["student", "college_admin", "super_admin"]
+    college_id: Optional[UUID] = None
+    college_name: Optional[str] = None
+    student_id: Optional[str] = None
+    department: Optional[str] = None
+    email_verified: bool = False
+    is_suspended: bool = False
+    created_at: Optional[datetime] = None
+
+
+class UserRoleUpdateRequest(BaseModel):
+    role: Literal["student", "college_admin", "super_admin"]
+    college_id: Optional[UUID] = None
+
+
+class UserStatusUpdateRequest(BaseModel):
+    is_suspended: bool
+
+
+class AdminItemModerationRow(BaseModel):
+    id: UUID
+    kind: Literal["lost", "found"]
+    college_id: UUID
+    college_name: Optional[str] = None
+    reporter_id: UUID
+    reporter_name: Optional[str] = None
+    title: str
+    category: str
+    status: str
+    is_high_value: bool = False
+    created_at: datetime
+
+
+class AdminItemStatusUpdateRequest(BaseModel):
+    status: Literal["draft", "open", "matched", "claim_pending", "returned", "closed", "removed"]
+    reason: Optional[str] = Field(default=None, max_length=400)
 
 
 class CollegeCreateRequest(BaseModel):
@@ -52,7 +98,7 @@ class CollegeCreateRequest(BaseModel):
     domain: Optional[str] = Field(default=None, max_length=120)
     city: Optional[str] = Field(default=None, max_length=80)
     state: Optional[str] = Field(default=None, max_length=80)
-    country: str = Field(default="India", max_length=80)
+    country: str = Field(default="IN", max_length=80)
 
 
 class CollegeAdminResponse(BaseModel):

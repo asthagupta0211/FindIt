@@ -18,6 +18,7 @@
   body {
     background-color: var(--background);
     color: var(--foreground);
+    color-scheme: dark;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     scroll-behavior: smooth;
@@ -126,12 +127,37 @@
   box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.06);
 }
 
+/* Keep Chrome/Edge autofill strictly dark with crisp silver text */
 .underline-field:-webkit-autofill,
 .underline-field:-webkit-autofill:hover,
 .underline-field:-webkit-autofill:focus,
 .underline-field:-webkit-autofill:active {
   -webkit-text-fill-color: #fafafa !important;
-  -webkit-box-shadow: 0 0 0 1000px transparent inset !important;
+  -webkit-box-shadow: 0 0 0 1000px #121215 inset !important;
+  box-shadow: 0 0 0 1000px #121215 inset !important;
+  caret-color: #fafafa;
+  border-radius: 0.25rem;
+  transition: background-color 9999s ease-in-out 0s;
+}
+
+.form-input:-webkit-autofill,
+.form-input:-webkit-autofill:hover,
+.form-input:-webkit-autofill:focus,
+.form-input:-webkit-autofill:active {
+  -webkit-text-fill-color: #fafafa !important;
+  -webkit-box-shadow: 0 0 0 1000px #0c0c0f inset !important;
+  box-shadow: 0 0 0 1000px #0c0c0f inset !important;
   caret-color: #fafafa;
   transition: background-color 9999s ease-in-out 0s;
+}
+
+/* Also catch standard input autofill globally on dark theme */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active {
+  -webkit-text-fill-color: #fafafa !important;
+  -webkit-box-shadow: 0 0 0 1000px #121215 inset !important;
+  box-shadow: 0 0 0 1000px #121215 inset !important;
+  caret-color: #fafafa;
 }

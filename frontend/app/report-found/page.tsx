@@ -106,6 +106,10 @@ export default function ReportFoundPage() {
 
   async function onSubmit(values: FoundItemFormValues) {
     setServerError(null);
+    if (!imagePath) {
+      setServerError("Please upload a photograph of the found item before publishing.");
+      return;
+    }
     try {
       const created = await apiFetch<FoundItem>("/items/found", {
         method: "POST",
@@ -185,8 +189,12 @@ export default function ReportFoundPage() {
       <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-6" noValidate>
         <ItemImageUpload
           label="Item photograph"
-          helperText="Upload a clear photo (JPEG, PNG, or WebP, max 5 MB), then run Gemma 4 to pre-fill attributes."
-          onUploaded={(path) => setImagePath(path)}
+          required
+          helperText="Required: upload a clear photo (JPEG, PNG, or WebP, max 5 MB), then run Gemma 4 to pre-fill attributes."
+          onUploaded={(path) => {
+            setImagePath(path);
+            if (path) setServerError(null);
+          }}
           onFileSelected={(file) => {
             setSelectedFile(file);
             setAiError(null);
@@ -427,11 +435,11 @@ export default function ReportFoundPage() {
 
         <button
           type="submit"
-          disabled={isSubmitting}
+          disabled={isSubmitting || !imagePath}
           className="btn-gradient inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold"
         >
           {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-          Publish found item report
+          {imagePath ? "Publish found item report" : "Upload item photo to publish"}
         </button>
       </form>
     </section>

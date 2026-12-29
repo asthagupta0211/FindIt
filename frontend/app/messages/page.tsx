@@ -129,14 +129,18 @@ function MessagesContent() {
     }
   }
 
-  async function handleMarkReturned(claimId: string) {
+  async function handleMarkReturned(claimId: string, isClaimant: boolean) {
     setError(null);
     try {
       await apiFetch(`/claims/${claimId}/mark-returned`, { method: "POST" });
-      setNotice("Item marked as returned!");
+      setNotice(
+        isClaimant
+          ? "Item marked as received!"
+          : "Item marked as returned!"
+      );
       await loadInbox();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not mark item returned.");
+      setError(err instanceof ApiError ? err.message : "Could not mark item.");
     }
   }
 
@@ -280,18 +284,31 @@ function MessagesContent() {
                     </h2>
                     <p className="text-xs text-zinc-400">
                       {activeConv.counterpart_name} · Item status:{" "}
-                      <span className="capitalize">{activeConv.item_status}</span>
+                      <span className="capitalize">
+                        {activeConv.item_status === "returned"
+                          ? activeConv.is_claimant
+                            ? "Received"
+                            : "Returned"
+                          : activeConv.item_status}
+                      </span>
                     </p>
                   </div>
-                  {activeConv.item_status !== "returned" && (
+                  {activeConv.item_status !== "returned" ? (
                     <button
                       type="button"
-                      onClick={() => handleMarkReturned(activeConv.claim_id)}
+                      onClick={() =>
+                        handleMarkReturned(activeConv.claim_id, Boolean(activeConv.is_claimant))
+                      }
                       className="btn-outline-glass inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      Mark returned
+                      {activeConv.is_claimant ? "Mark received" : "Mark returned"}
                     </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-200">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      {activeConv.is_claimant ? "Received" : "Returned"}
+                    </span>
                   )}
                 </div>
 

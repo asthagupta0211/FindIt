@@ -197,6 +197,7 @@ export interface ConversationSummary {
   found_item_id: string;
   found_item_title: string;
   counterpart_name: string;
+  is_claimant?: boolean;
   item_status: string;
   claim_status: string;
   last_message?: string | null;

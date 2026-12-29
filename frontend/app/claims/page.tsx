@@ -118,11 +118,15 @@ function ClaimsContent() {
     }
   }
 
-  async function handleMarkReturned(claimId: string) {
+  async function handleMarkReturned(claimId: string, isClaimant: boolean) {
     setError(null);
     try {
       await apiFetch(`/claims/${claimId}/mark-returned`, { method: "POST" });
-      setResultBanner("Item marked as successfully returned!");
+      setResultBanner(
+        isClaimant
+          ? "Item marked as received! Glad you got it back."
+          : "Item marked as returned! Thank you for returning it."
+      );
       await loadClaims();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not update item status.");
@@ -213,7 +217,11 @@ function ClaimsContent() {
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
                     <span className="inline-flex items-center rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-200">
-                      {claim.status.replace("_", " ")}
+                      {claim.status === "completed"
+                        ? isClaimant
+                          ? "Received"
+                          : "Returned"
+                        : claim.status.replace("_", " ")}
                     </span>
                     <h2 className="mt-2 text-lg font-semibold text-white">
                       {claim.found_item_title ?? "Found item claim"}
@@ -236,11 +244,11 @@ function ClaimsContent() {
                       {claim.status !== "completed" && (
                         <button
                           type="button"
-                          onClick={() => handleMarkReturned(claim.id)}
+                          onClick={() => handleMarkReturned(claim.id, isClaimant)}
                           className="btn-outline-glass inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          Mark returned
+                          {isClaimant ? "Mark received" : "Mark returned"}
                         </button>
                       )}
                     </div>

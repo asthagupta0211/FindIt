@@ -208,6 +208,7 @@ async def list_conversations(
                 found_item_id=c["found_item_id"],
                 found_item_title=fi["title"],
                 counterpart_name=name_map.get(cp_id, "Campus Member"),
+                is_claimant=str(c["claimant_id"]) == uid,
                 item_status=fi["status"],
                 claim_status=c["status"],
                 last_message=last_msg["body"] if last_msg else None,

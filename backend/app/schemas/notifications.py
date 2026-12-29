@@ -41,6 +41,7 @@ class ConversationSummary(BaseModel):
     found_item_id: UUID
     found_item_title: str
     counterpart_name: str
+    is_claimant: bool = False
     item_status: str
     claim_status: str
     last_message: Optional[str] = None

@@ -179,7 +179,22 @@ function MessagesContent() {
       )}
 
       {loading ? (
-        <p className="text-sm text-zinc-500">Loading inbox…</p>
+        <div className="mt-6 grid gap-4 md:grid-cols-[300px_1fr]">
+          <div className="glass-card h-80 animate-pulse rounded-2xl p-4">
+            <div className="h-3 w-28 rounded bg-white/10" />
+            <div className="mt-4 space-y-3">
+              <div className="h-14 rounded-xl bg-white/[0.06]" />
+              <div className="h-14 rounded-xl bg-white/[0.06]" />
+              <div className="h-14 rounded-xl bg-white/[0.06]" />
+            </div>
+          </div>
+          <div className="glass-card flex h-[440px] items-center justify-center rounded-2xl">
+            <span className="inline-flex items-center gap-2 text-sm text-zinc-400">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading messages…
+            </span>
+          </div>
+        </div>
       ) : tab === "messages" ? (
         <div className="grid gap-4 md:grid-cols-[300px_1fr]">
           <aside className="glass-card rounded-2xl p-3">

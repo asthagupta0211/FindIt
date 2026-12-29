@@ -1,5 +1,6 @@
 """Image validation and private Supabase Storage upload service (Phase 2)."""
 
+import time
 from io import BytesIO
 from uuid import uuid4
 
@@ -105,19 +106,31 @@ def upload_item_image(
     return object_path
 
 
+_SIGNED_URL_CACHE: dict[str, tuple[float, str]] = {}
+
+
 def create_signed_image_url(image_path: str | None) -> str | None:
-    """Generate a short-lived signed URL for a private storage object."""
+    """Generate a short-lived signed URL for a private storage object (with TTL cache)."""
     if not image_path:
         return None
+    now = time.monotonic()
+    cached = _SIGNED_URL_CACHE.get(image_path)
+    if cached and cached[0] > now:
+        return cached[1]
+
     settings = get_settings()
     try:
         admin_client = get_supabase_admin_client()
         resp = admin_client.storage.from_(settings.supabase_storage_bucket).create_signed_url(
             image_path, settings.signed_url_expiry_seconds
         )
+        url = None
         if isinstance(resp, dict):
-            return resp.get("signedURL") or resp.get("signedUrl")
-        return None
+            url = resp.get("signedURL") or resp.get("signedUrl")
+        if url:
+            ttl = max(60, min(2400, settings.signed_url_expiry_seconds - 120))
+            _SIGNED_URL_CACHE[image_path] = (now + ttl, url)
+        return url
     except Exception as exc:
         logger.warning("Could not create signed URL for %s: %s", image_path, exc)
         return None

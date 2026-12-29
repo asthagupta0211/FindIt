@@ -178,21 +178,30 @@ async def list_conversations(
 
     name_map = _get_display_names(counterpart_ids)
 
+    # Single batched query for last message of all conversations (eliminates N+1!)
+    claim_ids = list(conv_claims.keys())
+    last_msg_map: dict[str, dict] = {}
+    if claim_ids:
+        msgs_resp = (
+            admin_client.table(Tables.MESSAGES)
+            .select("claim_id, body, created_at")
+            .in_("claim_id", claim_ids)
+            .order("created_at", desc=True)
+            .limit(max(50, len(claim_ids) * 5))
+            .execute()
+        )
+        for m in msgs_resp.data or []:
+            cid = str(m["claim_id"])
+            if cid not in last_msg_map:
+                last_msg_map[cid] = m
+
     summaries: list[ConversationSummary] = []
     for c in conv_claims.values():
         fi = found_map.get(str(c["found_item_id"]))
         if not fi:
             continue
         cp_id = str(fi["finder_id"]) if str(c["claimant_id"]) == uid else str(c["claimant_id"])
-        last_msg_resp = (
-            admin_client.table(Tables.MESSAGES)
-            .select("body, created_at")
-            .eq("claim_id", c["id"])
-            .order("created_at", desc=True)
-            .limit(1)
-            .execute()
-        )
-        last_msg = last_msg_resp.data[0] if (last_msg_resp and last_msg_resp.data) else None
+        last_msg = last_msg_map.get(str(c["id"]))
         summaries.append(
             ConversationSummary(
                 claim_id=c["id"],

@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import re
 import secrets
+import time
 from typing import Callable
 
 from fastapi import Depends, Header
@@ -41,6 +42,10 @@ def verify_answer_hash(candidate: str, expected_hash: str, salt: str) -> bool:
     return hmac.compare_digest(candidate_hash, expected_hash)
 
 
+_AUTH_CACHE: dict[str, tuple[float, dict]] = {}
+_AUTH_CACHE_TTL_SECONDS = 30.0
+
+
 async def get_current_user(authorization: str | None = Header(default=None)) -> dict:
     """Validate Supabase JWT Bearer token and return the authenticated user profile."""
     if not authorization or not authorization.lower().startswith("bearer "):
@@ -49,6 +54,12 @@ async def get_current_user(authorization: str | None = Header(default=None)) -> 
     token = authorization.split(" ", 1)[1].strip()
     if not token:
         raise UnauthorizedError("Empty access token.")
+
+    token_key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    now = time.monotonic()
+    cached = _AUTH_CACHE.get(token_key)
+    if cached and cached[0] > now:
+        return dict(cached[1])
 
     client = get_supabase_client()
     try:
@@ -79,6 +90,9 @@ async def get_current_user(authorization: str | None = Header(default=None)) -> 
     profile["student_id"] = profile.get("student_id_code")
     profile["is_verified"] = bool(profile.get("email_verified", False))
     profile["is_active"] = not bool(profile.get("is_suspended", False))
+    if len(_AUTH_CACHE) > 256:
+        _AUTH_CACHE.clear()
+    _AUTH_CACHE[token_key] = (now + _AUTH_CACHE_TTL_SECONDS, dict(profile))
     return profile
 
 

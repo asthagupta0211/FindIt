@@ -65,6 +65,7 @@ export default function LoginPage() {
       if (session.refresh_token) {
         window.localStorage.setItem("findit_refresh_token", session.refresh_token);
       }
+      window.dispatchEvent(new Event("findit-auth-changed"));
       if (session.user.role === "college_admin" || session.user.role === "super_admin") {
         router.push("/admin");
       } else {

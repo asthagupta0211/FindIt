@@ -29,12 +29,22 @@ export function useAuth() {
 
   useEffect(() => {
     refreshUser();
+    const handleAuthChange = () => {
+      refreshUser();
+    };
+    window.addEventListener("findit-auth-changed", handleAuthChange);
+    window.addEventListener("storage", handleAuthChange);
+    return () => {
+      window.removeEventListener("findit-auth-changed", handleAuthChange);
+      window.removeEventListener("storage", handleAuthChange);
+    };
   }, [refreshUser]);
 
   const logout = useCallback(() => {
     if (typeof window !== "undefined") {
       window.localStorage.removeItem("findit_access_token");
       window.localStorage.removeItem("findit_refresh_token");
+      window.dispatchEvent(new Event("findit-auth-changed"));
     }
     setUser(null);
   }, []);

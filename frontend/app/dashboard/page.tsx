@@ -2,15 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import {
-  Camera,
-  FileSearch,
-  Loader2,
-  MapPin,
-  MessageSquareLock,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
+import { LogOut, MapPin, MessageSquareLock, ShieldCheck, Sparkles, Camera, FileSearch, Loader2 } from "lucide-react";
 import { apiFetch, type MyItemsResponse } from "@/lib/api";
 import { useAuth } from "@/hooks/use-auth";
 
@@ -54,7 +46,7 @@ const quickActions = [
 ];
 
 export default function DashboardPage() {
-  const { user, loading } = useAuth();
+  const { user, loading, logout } = useAuth();
   const [items, setItems] = useState<MyItemsResponse | null>(null);
   const [itemsError, setItemsError] = useState<string | null>(null);
 
@@ -132,6 +124,14 @@ export default function DashboardPage() {
             >
               Report Lost
             </Link>
+            <button
+              type="button"
+              onClick={logout}
+              className="btn-outline-glass inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-medium text-red-200 hover:border-red-400/40 hover:bg-red-500/10"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              Log out
+            </button>
           </div>
         </div>
       </section>

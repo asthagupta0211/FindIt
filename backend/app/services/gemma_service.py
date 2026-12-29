@@ -6,7 +6,6 @@ Never silently substitutes Gemini models for Gemma 4.
 
 import json
 import re
-import time
 from typing import Any
 
 from fastapi import status
@@ -173,31 +172,21 @@ def analyze_item_image_with_gemma(image_bytes: bytes, content_type: str) -> Extr
     last_exc: Exception | None = None
 
     for candidate in candidate_models:
-        for attempt in range(2):
-            try:
-                response = client.models.generate_content(
-                    model=candidate,
-                    contents=[
-                        types.Part.from_bytes(data=image_bytes, mime_type=content_type),
-                        _ANALYSIS_PROMPT,
-                    ],
-                    config=types.GenerateContentConfig(temperature=0.1),
-                )
-                used_model = candidate
-                break
-            except Exception as exc:
-                last_exc = exc
-                err_lower = str(exc).lower()
-                is_transient = "503" in err_lower or "unavailable" in err_lower or "high demand" in err_lower
-                logger.warning(
-                    "Gemma 4 call failed (model=%s, attempt=%d): %s", candidate, attempt + 1, exc
-                )
-                if is_transient and attempt == 0:
-                    time.sleep(1.2)
-                    continue
-                break
-        if response is not None:
+        try:
+            response = client.models.generate_content(
+                model=candidate,
+                contents=[
+                    types.Part.from_bytes(data=image_bytes, mime_type=content_type),
+                    _ANALYSIS_PROMPT,
+                ],
+                config=types.GenerateContentConfig(temperature=0.1),
+            )
+            used_model = candidate
             break
+        except Exception as exc:
+            last_exc = exc
+            logger.warning("Gemma 4 call failed (model=%s): %s", candidate, exc)
+            continue
 
     if response is None:
         exc = last_exc or RuntimeError("Unknown Gemma 4 error")

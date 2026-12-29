@@ -130,7 +130,12 @@ def compute_pair_match(
     if found_features:
         for m in found_features.get("distinguishing_marks") or []:
             found_tokens |= _tokenize(str(m))
-        found_tokens |= _tokenize(found_features.get("readable_text"))
+        readable = found_features.get("readable_text")
+        if isinstance(readable, list):
+            for txt in readable:
+                found_tokens |= _tokenize(str(txt))
+        else:
+            found_tokens |= _tokenize(readable)
         found_tokens |= _tokenize(found_features.get("material"))
         found_tokens |= _tokenize(found_features.get("shape"))
 

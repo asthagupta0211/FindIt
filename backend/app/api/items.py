@@ -136,9 +136,10 @@ def _persist_ai_features(
         "shape": features.shape.strip() if features.shape else "unknown",
         "material": features.material.strip() if features.material else "unknown",
         "readable_text": (
-            features.visible_text.strip()
-            if features.visible_text and features.visible_text.strip()
-            else "unknown"
+            [features.visible_text.strip()]
+            if features.visible_text
+            and features.visible_text.strip().lower() not in ("unknown", "none", "")
+            else []
         ),
         "distinguishing_marks": [m.strip() for m in features.distinguishing_marks if m.strip()],
         "raw_ai_output": features.raw_attributes,

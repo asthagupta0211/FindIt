@@ -213,7 +213,7 @@ async def report_found_item(
         "category": payload.category.strip().lower(),
         "color": payload.color.strip() if payload.color else "unknown",
         "brand": payload.brand.strip() if payload.brand else "unknown",
-        "description": payload.description.strip() if payload.description else None,
+        "description": payload.description.strip() if payload.description else payload.title.strip(),
         "campus_location": payload.found_location.strip(),
         "found_at": _date_to_iso_ts(payload.found_date),
         "contact_preference": payload.contact_preference,
@@ -222,6 +222,13 @@ async def report_found_item(
         "status": ItemStatus.OPEN.value,
         "ai_analysis_completed": payload.ai_features is not None,
     }
+
+    if not payload.image_path:
+        raise AppError(
+            "Please upload a photograph of the found item before publishing.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="image_required",
+        )
 
     resp = admin_client.table(Tables.FOUND_ITEMS).insert(found_row).execute()
     if not resp.data:
@@ -342,17 +349,28 @@ async def report_lost_item(
     _validate_image_ownership(payload.image_path, college_id, user_id)
 
     admin_client = get_supabase_admin_client()
+    description_value = (
+        payload.description.strip()
+        if payload.description and payload.description.strip()
+        else (
+            payload.distinctive_features.strip()
+            if payload.distinctive_features and payload.distinctive_features.strip()
+            else payload.title.strip()
+        )
+    )
     lost_row = {
         "college_id": college_id,
         "reporter_id": user_id,
         "title": payload.title.strip(),
         "category": payload.category.strip().lower(),
-        "color": payload.color.strip() if payload.color else "unknown",
-        "brand": payload.brand.strip() if payload.brand else "unknown",
+        "color": (payload.color.strip() if payload.color and payload.color.strip() else "unknown"),
+        "brand": (payload.brand.strip() if payload.brand and payload.brand.strip() else "unknown"),
         "distinctive_features": (
-            payload.distinctive_features.strip() if payload.distinctive_features else None
+            payload.distinctive_features.strip()
+            if payload.distinctive_features and payload.distinctive_features.strip()
+            else None
         ),
-        "description": payload.description.strip() if payload.description else None,
+        "description": description_value,
         "last_known_location": payload.last_known_location.strip(),
         "lost_at": _date_to_iso_ts(payload.lost_date),
         "is_high_value": payload.estimated_value_tier == "high",

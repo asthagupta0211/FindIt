@@ -95,19 +95,27 @@ def evaluate_claim_answers(
     )
     secrets_list = secrets_resp.data or []
     if not secrets_list:
+        now_iso = datetime.now(timezone.utc).isoformat()
         admin_client.table(Tables.CLAIMS).update(
-            {"status": ClaimStatus.UNDER_REVIEW.value, "requires_admin_review": True}
+            {
+                "status": ClaimStatus.VERIFIED.value,
+                "requires_admin_review": False,
+                "verified_at": now_iso,
+            }
         ).eq("id", claim["id"]).execute()
+        admin_client.table(Tables.FOUND_ITEMS).update(
+            {"status": ItemStatus.CLAIM_PENDING.value}
+        ).eq("id", claim["found_item_id"]).execute()
         return VerificationAttemptResult(
-            passed=False,
+            passed=True,
             matched_count=0,
             total_questions=0,
-            claim_status=ClaimStatus.UNDER_REVIEW.value,
-            requires_admin_review=True,
+            claim_status=ClaimStatus.VERIFIED.value,
+            requires_admin_review=False,
             attempt_count=int(claim.get("attempt_count", 0)),
             max_attempts=max_attempts,
             cooldown_until=None,
-            message="No automated verification questions exist for this item. Queued for administrator review.",
+            message="No verification questions were set for this item. Messaging and Pickup QR are now unlocked!",
         )
 
     existing_verified = (

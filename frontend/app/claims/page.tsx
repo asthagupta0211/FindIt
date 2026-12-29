@@ -88,7 +88,7 @@ function ClaimsContent() {
     setError(null);
     setResultBanner(null);
     try {
-      await apiFetch<ClaimRecord>("/claims", {
+      const created = await apiFetch<ClaimRecord>("/claims", {
         method: "POST",
         body: JSON.stringify({
           found_item_id: foundItemIdParam,
@@ -97,7 +97,11 @@ function ClaimsContent() {
         }),
       });
       setStatement("");
-      setResultBanner("Claim created. Answer the verification questions below if required.");
+      setResultBanner(
+        created.status === "verified"
+          ? "Claim created! Messaging and your Pickup QR / 6-digit handover code are now unlocked."
+          : "Claim created. Answer the verification questions below to unlock messaging & Pickup QR."
+      );
       await loadClaims();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not submit claim.");
@@ -233,7 +237,10 @@ function ClaimsContent() {
         </div>
       )}
 
-      {foundItemIdParam && (
+      {foundItemIdParam &&
+        !claims.some(
+          (c) => c.found_item_id === foundItemIdParam && c.claimant_id === user?.id
+        ) && (
         <form onSubmit={handleCreateClaim} className="glass-card rounded-2xl border-white/25 p-6">
           <h2 className="text-base font-semibold text-white">
             Start a claim{targetItem ? `: ${targetItem.title}` : " for this matched item"}

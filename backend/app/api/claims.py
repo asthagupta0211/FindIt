@@ -123,60 +123,86 @@ async def create_claim(
         return _hydrate_claim(existing.data, include_questions=True)
 
     prompts = get_question_prompts(str(payload.found_item_id))
-    manual_review = (
-        is_item_manual_review_required(str(payload.found_item_id))
-        or len(prompts) == 0
-    )
+    has_questions = len(prompts) > 0
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    if not has_questions:
+        # Check no other claim is already verified/completed for this item
+        existing_verified = (
+            admin_client.table(Tables.CLAIMS)
+            .select("id")
+            .eq("found_item_id", str(payload.found_item_id))
+            .in_("status", [ClaimStatus.VERIFIED.value, ClaimStatus.COMPLETED.value])
+            .limit(1)
+            .execute()
+        )
+        if existing_verified.data:
+            raise AppError(
+                "Another claim for this item has already been verified.",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+    manual_review = False
     initial_status = (
-        ClaimStatus.PENDING_VERIFICATION.value if prompts else ClaimStatus.UNDER_REVIEW.value
+        ClaimStatus.PENDING_VERIFICATION.value if has_questions else ClaimStatus.VERIFIED.value
     )
 
-    resp = (
-        admin_client.table(Tables.CLAIMS)
-        .insert(
-            {
-                "college_id": college_id,
-                "found_item_id": str(payload.found_item_id),
-                "lost_item_id": str(payload.lost_item_id) if payload.lost_item_id else None,
-                "claimant_id": user_id,
-                "match_id": str(payload.match_id) if payload.match_id else None,
-                "status": initial_status,
-                "claimant_statement": payload.statement.strip() if payload.statement and payload.statement.strip() else None,
-                "requires_admin_review": manual_review,
-                "max_attempts": get_settings().verification_max_attempts,
-            }
-        )
-        .execute()
-    )
+    insert_payload: dict = {
+        "college_id": college_id,
+        "found_item_id": str(payload.found_item_id),
+        "lost_item_id": str(payload.lost_item_id) if payload.lost_item_id else None,
+        "claimant_id": user_id,
+        "match_id": str(payload.match_id) if payload.match_id else None,
+        "status": initial_status,
+        "claimant_statement": payload.statement.strip() if payload.statement and payload.statement.strip() else None,
+        "requires_admin_review": manual_review,
+        "max_attempts": get_settings().verification_max_attempts,
+    }
+    if not has_questions:
+        insert_payload["verified_at"] = now_iso
+
+    resp = admin_client.table(Tables.CLAIMS).insert(insert_payload).execute()
     if not resp.data:
         raise AppError("Failed to create claim.", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     created_claim = resp.data[0]
+    if not has_questions:
+        admin_client.table(Tables.FOUND_ITEMS).update(
+            {"status": ItemStatus.CLAIM_PENDING.value}
+        ).eq("id", str(payload.found_item_id)).execute()
+        if payload.match_id:
+            try:
+                admin_client.table(Tables.MATCHES).update({"status": "confirmed"}).eq(
+                    "id", str(payload.match_id)
+                ).execute()
+            except Exception:
+                pass
+
     create_notification(
         user_id=str(found_item["finder_id"]),
         college_id=college_id,
-        notification_type="claim_requested",
-        title="New claim submitted on a found item",
-        body="A student submitted a claim for an item you reported as found.",
+        notification_type="verification_result" if not has_questions else "claim_requested",
+        title=(
+            "Claim unlocked — coordinate pickup!"
+            if not has_questions
+            else "New claim submitted on a found item"
+        ),
+        body=(
+            "A student claimed your found item (no verification questions set). Messaging and Pickup QR are now unlocked."
+            if not has_questions
+            else "A student submitted a claim for an item you reported as found."
+        ),
         metadata={"claim_id": str(created_claim["id"]), "found_item_id": str(payload.found_item_id)},
     )
-    if initial_status == ClaimStatus.UNDER_REVIEW.value:
-        admins_resp = (
-            admin_client.table(Tables.USER_PROFILES)
-            .select("id")
-            .eq("is_suspended", False)
-            .or_(f"role.eq.super_admin,and(role.eq.college_admin,college_id.eq.{college_id})")
-            .execute()
+    if not has_questions:
+        create_notification(
+            user_id=user_id,
+            college_id=college_id,
+            notification_type="verification_result",
+            title="Claim approved automatically",
+            body="Messaging and your Pickup QR / 6-digit handover code are now unlocked!",
+            metadata={"claim_id": str(created_claim["id"]), "found_item_id": str(payload.found_item_id)},
         )
-        for admin_row in admins_resp.data or []:
-            create_notification(
-                user_id=str(admin_row["id"]),
-                college_id=college_id,
-                notification_type="admin_notice",
-                title="Claim awaiting admin review",
-                body="A new claim requires administrator review before messaging unlocks.",
-                metadata={"claim_id": str(created_claim["id"]), "found_item_id": str(payload.found_item_id)},
-            )
     return _hydrate_claim(created_claim, include_questions=True)
 
 

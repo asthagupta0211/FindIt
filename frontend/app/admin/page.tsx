@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  BarChart3,
   Building2,
   CheckCircle2,
   ClipboardList,
@@ -31,7 +32,7 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/hooks/use-auth";
 
-type AdminTab = "claims" | "users" | "items" | "colleges" | "logs";
+type AdminTab = "overview" | "claims" | "users" | "items" | "colleges" | "logs";
 
 const ROLE_LABELS = {
   student: "Student",
@@ -48,12 +49,25 @@ const MODERATION_STATUSES = [
   "removed",
 ] as const;
 
+function statusPillClass(status: string): string {
+  if (["returned", "completed", "verified", "approved", "active"].includes(status)) {
+    return "status-pill status-pill-success";
+  }
+  if (["under_review", "pending_verification", "claim_pending", "matched"].includes(status)) {
+    return "status-pill status-pill-warn";
+  }
+  if (["removed", "rejected", "suspended"].includes(status)) {
+    return "status-pill status-pill-danger";
+  }
+  return "status-pill";
+}
+
 export default function AdminPage() {
   const { user, loading: authLoading } = useAuth();
   const isAdmin = user?.role === "college_admin" || user?.role === "super_admin";
   const isSuperAdmin = user?.role === "super_admin";
 
-  const [tab, setTab] = useState<AdminTab>("claims");
+  const [tab, setTab] = useState<AdminTab>("overview");
   const [stats, setStats] = useState<AdminOverviewStats | null>(null);
   const [queue, setQueue] = useState<ClaimReviewItem[]>([]);
   const [users, setUsers] = useState<AdminUserItem[]>([]);
@@ -79,40 +93,46 @@ export default function AdminPage() {
   const [userSearch, setUserSearch] = useState("");
   const [itemSearch, setItemSearch] = useState("");
 
-  const applyBootstrap = useCallback((data: AdminBootstrapResponse) => {
-    setStats(data.stats);
-    setQueue(data.queue);
-    setUsers(data.users);
-    setItems(data.items);
-    setLogs(data.logs);
-    if (isSuperAdmin) setColleges(data.colleges);
-  }, [isSuperAdmin]);
+  const applyBootstrap = useCallback(
+    (data: AdminBootstrapResponse) => {
+      setStats(data.stats);
+      setQueue(data.queue);
+      setUsers(data.users);
+      setItems(data.items);
+      setLogs(data.logs);
+      if (isSuperAdmin) setColleges(data.colleges);
+    },
+    [isSuperAdmin]
+  );
 
-  const loadAdminData = useCallback(async (forceSpinner = false) => {
-    const cached = getCachedData<AdminBootstrapResponse>("admin_bootstrap");
-    if (cached && !forceSpinner) {
-      applyBootstrap(cached);
-      setLoading(false);
-    } else {
-      setLoading(true);
-    }
-    setError(null);
-    try {
-      const data = await apiFetch<AdminBootstrapResponse>("/admin/bootstrap");
-      applyBootstrap(data);
-      setCachedData("admin_bootstrap", data);
-    } catch (err) {
-      if (!cached) {
-        setError(
-          err instanceof ApiError
-            ? err.message
-            : "Could not load admin dashboard. Check backend permissions."
-        );
+  const loadAdminData = useCallback(
+    async (forceSpinner = false) => {
+      const cached = getCachedData<AdminBootstrapResponse>("admin_bootstrap");
+      if (cached && !forceSpinner) {
+        applyBootstrap(cached);
+        setLoading(false);
+      } else {
+        setLoading(true);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [applyBootstrap]);
+      setError(null);
+      try {
+        const data = await apiFetch<AdminBootstrapResponse>("/admin/bootstrap");
+        applyBootstrap(data);
+        setCachedData("admin_bootstrap", data);
+      } catch (err) {
+        if (!cached) {
+          setError(
+            err instanceof ApiError
+              ? err.message
+              : "Could not load admin dashboard. Check backend permissions."
+          );
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [applyBootstrap]
+  );
 
   useEffect(() => {
     if (isAdmin) loadAdminData();
@@ -175,10 +195,7 @@ export default function AdminPage() {
     try {
       await apiFetch(`/admin/users/${targetUser.id}/role`, {
         method: "PATCH",
-        body: JSON.stringify({
-          role: nextRole,
-          college_id: resolvedCollegeId,
-        }),
+        body: JSON.stringify({ role: nextRole, college_id: resolvedCollegeId }),
       });
       setNotice(`Updated permissions for ${targetUser.full_name}.`);
       void loadAdminData();
@@ -204,9 +221,7 @@ export default function AdminPage() {
         method: "PATCH",
         body: JSON.stringify({ is_suspended: nextSuspended }),
       });
-      setNotice(
-        `${targetUser.full_name} ${nextSuspended ? "suspended" : "reactivated"}.`
-      );
+      setNotice(`${targetUser.full_name} ${nextSuspended ? "suspended" : "reactivated"}.`);
       void loadAdminData();
     } catch (err) {
       setUsers(prevUsers);
@@ -297,35 +312,11 @@ export default function AdminPage() {
     }
   }
 
-  if (!authLoading && (!user || !isAdmin)) {
-    return (
-      <section className="glass-card mx-auto my-12 max-w-xl rounded-2xl p-10 text-center">
-        <Shield className="mx-auto h-10 w-10 text-zinc-600" />
-        <h1 className="mt-4 text-2xl font-bold text-white">Administrator access required</h1>
-        <p className="mt-2 text-sm text-zinc-400">
-          This dashboard is restricted to college administrators and platform super administrators.
-        </p>
-        <Link href="/dashboard" className="btn-gradient mt-6 inline-block rounded-lg px-5 py-2.5 text-sm font-semibold">
-          Back to dashboard
-        </Link>
-      </section>
-    );
-  }
-
-  const tabs: { id: AdminTab; label: string; count?: number; icon: typeof Shield }[] = [
-    { id: "claims", label: "Claims Queue", count: queue.length, icon: Shield },
-    { id: "users", label: "Users & Roles", count: users.length, icon: Users },
-    { id: "items", label: "Listings", count: items.length, icon: Package },
-    ...(isSuperAdmin
-      ? [{ id: "colleges" as AdminTab, label: "Colleges", count: colleges.length, icon: Building2 }]
-      : []),
-    { id: "logs", label: "Audit Logs", count: logs.length, icon: ClipboardList },
-  ];
-
   const analytics = useMemo(() => {
-    const recoveryRate = stats && stats.found_items_count > 0
-      ? Math.round((stats.returned_items_count / stats.found_items_count) * 100)
-      : 0;
+    const recoveryRate =
+      stats && stats.found_items_count > 0
+        ? Math.round((stats.returned_items_count / stats.found_items_count) * 100)
+        : 0;
     const catCounts = new Map<string, number>();
     const locCounts = new Map<string, number>();
     for (const item of items) {
@@ -334,12 +325,8 @@ export default function AdminPage() {
       const loc = (item.location || "").trim();
       if (loc) locCounts.set(loc, (locCounts.get(loc) ?? 0) + 1);
     }
-    const topCategories = Array.from(catCounts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5);
-    const topLocations = Array.from(locCounts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5);
+    const topCategories = Array.from(catCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const topLocations = Array.from(locCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5);
     return {
       recoveryRate,
       topCategories,
@@ -349,17 +336,69 @@ export default function AdminPage() {
     };
   }, [stats, items]);
 
+  if (!authLoading && (!user || !isAdmin)) {
+    return (
+      <section className="glass-card mx-auto my-12 max-w-xl rounded-2xl p-10 text-center">
+        <Shield className="mx-auto h-10 w-10 text-zinc-600" />
+        <h1 className="mt-4 text-2xl font-bold text-white">Administrator access required</h1>
+        <p className="mt-2 text-sm text-zinc-400">
+          This console is restricted to College Admins and Developer Super Admins.
+        </p>
+        <Link href="/dashboard" className="btn-gradient mt-6 inline-block rounded-lg px-5 py-2.5 text-sm font-semibold">
+          Back to dashboard
+        </Link>
+      </section>
+    );
+  }
+
+  const tabs: { id: AdminTab; label: string; count?: number; icon: typeof Shield }[] = [
+    { id: "overview", label: "Overview", icon: BarChart3 },
+    { id: "claims", label: "Claims", count: queue.length, icon: Shield },
+    { id: "users", label: "Users & Roles", count: users.length, icon: Users },
+    { id: "items", label: "Listings", count: items.length, icon: Package },
+    ...(isSuperAdmin
+      ? [{ id: "colleges" as AdminTab, label: "Colleges", count: colleges.length, icon: Building2 }]
+      : []),
+    { id: "logs", label: "Audit Logs", count: logs.length, icon: ClipboardList },
+  ];
+
+  const filteredUsers = users.filter((u) => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      u.full_name.toLowerCase().includes(q) ||
+      u.email.toLowerCase().includes(q) ||
+      (u.college_name ?? "").toLowerCase().includes(q)
+    );
+  });
+
+  const filteredItems = items.filter((item) => {
+    const q = itemSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      item.title.toLowerCase().includes(q) ||
+      item.category.toLowerCase().includes(q) ||
+      (item.reporter_name ?? "").toLowerCase().includes(q)
+    );
+  });
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <div className="mx-auto max-w-6xl space-y-6">
+      {/* Page Header */}
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs font-semibold text-zinc-200">
             <Shield className="h-3.5 w-3.5" />
             {isSuperAdmin ? "Developer Super Admin" : "College Admin"}
           </span>
-          <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+          <h1 className="mt-2.5 text-2xl font-bold tracking-tight text-white sm:text-3xl">
             Administration Console
           </h1>
+          <p className="mt-1 text-sm text-zinc-400">
+            {isSuperAdmin
+              ? "Manage colleges, College Admin accounts, users, listings, and campus-wide audit logs."
+              : "Review claims, manage students, moderate listings, and inspect campus audit logs."}
+          </p>
         </div>
         <button
           type="button"
@@ -370,8 +409,9 @@ export default function AdminPage() {
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           Refresh
         </button>
-      </div>
+      </header>
 
+      {/* Alerts */}
       {notice && (
         <div role="status" className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
           {notice}
@@ -383,166 +423,235 @@ export default function AdminPage() {
         </div>
       )}
 
-      {stats && (
-        <div className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            {[
-              { label: "Users", value: stats.users_count },
-              { label: "Lost items", value: stats.lost_items_count },
-              { label: "Found items", value: stats.found_items_count },
-              { label: "Claims to review", value: stats.claims_under_review_count },
-              { label: "Items returned", value: stats.returned_items_count },
-            ].map((metric) => (
-              <div key={metric.label} className="glass-card rounded-xl p-5">
-                <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                  {metric.label}
-                </p>
-                <p className="mt-2 text-2xl font-bold text-white">{metric.value}</p>
-              </div>
-            ))}
-          </div>
-
-          <div className="grid gap-3 md:grid-cols-3">
-            <div className="glass-card rounded-xl p-5">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                Recovery rate
-              </p>
-              <div className="mt-2 flex items-end justify-between">
-                <p className="text-2xl font-bold text-white">{analytics.recoveryRate}%</p>
-                <p className="text-xs text-zinc-400">
-                  {stats.returned_items_count} of {stats.found_items_count} found
-                </p>
-              </div>
-              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-emerald-200 transition-all"
-                  style={{ width: `${analytics.recoveryRate}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="glass-card rounded-xl p-5">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                Top categories
-              </p>
-              <div className="mt-2.5 space-y-2">
-                {analytics.topCategories.length === 0 ? (
-                  <p className="text-xs text-zinc-500">No item data yet.</p>
-                ) : (
-                  analytics.topCategories.map(([cat, count]) => (
-                    <div key={cat}>
-                      <div className="flex justify-between text-[11px]">
-                        <span className="capitalize text-zinc-300">{cat}</span>
-                        <span className="font-semibold text-white">{count}</span>
-                      </div>
-                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                        <div
-                          className="h-full rounded-full bg-gradient-to-r from-zinc-400 to-white"
-                          style={{ width: `${Math.round((count / analytics.maxCat) * 100)}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))
+      {/* Clean Tab Bar */}
+      <div role="tablist" aria-label="Admin sections" className="table-wrap border-b border-white/10 pb-0">
+        <div className="flex min-w-max gap-1">
+          {tabs.map(({ id, label, count, icon: Icon }) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                role="tab"
+                aria-selected={active}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`relative inline-flex items-center gap-2 px-4 py-3 text-xs font-semibold transition ${
+                  active ? "text-white" : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+                {typeof count === "number" && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] ${
+                      active ? "bg-white/15 text-white" : "bg-white/[0.06] text-zinc-400"
+                    }`}
+                  >
+                    {count}
+                  </span>
                 )}
-              </div>
-            </div>
-
-            <div className="glass-card rounded-xl p-5">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                Campus hotspots
-              </p>
-              <div className="mt-2.5 space-y-2">
-                {analytics.topLocations.length === 0 ? (
-                  <p className="text-xs text-zinc-500">No location data yet.</p>
-                ) : (
-                  analytics.topLocations.map(([loc, count]) => (
-                    <div key={loc}>
-                      <div className="flex justify-between gap-2 text-[11px]">
-                        <span className="truncate text-zinc-300">{loc}</span>
-                        <span className="shrink-0 font-semibold text-white">{count}</span>
-                      </div>
-                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                        <div
-                          className="h-full rounded-full bg-gradient-to-r from-zinc-400 to-white"
-                          style={{ width: `${Math.round((count / analytics.maxLoc) * 100)}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))
+                {active && (
+                  <span className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-white" />
                 )}
-              </div>
-            </div>
-          </div>
+              </button>
+            );
+          })}
         </div>
-      )}
-
-      <div className="flex flex-wrap gap-2 border-b border-white/10 pb-3">
-        {tabs.map(({ id, label, count, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setTab(id)}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-              tab === id
-                ? "border border-white/20 bg-white/[0.12] text-white"
-                : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
-            }`}
-          >
-            <Icon className="h-3.5 w-3.5" />
-            {label}
-            {typeof count === "number" && (
-              <span className="ml-0.5 rounded-full bg-white/10 px-1.5 py-0.5 text-[10px]">
-                {count}
-              </span>
-            )}
-          </button>
-        ))}
       </div>
 
+      {/* Tab Content */}
       {loading ? (
-        <div className="flex items-center gap-2 py-8 text-sm text-zinc-400">
+        <div className="glass-card flex items-center gap-2 rounded-2xl p-8 text-sm text-zinc-400">
           <Loader2 className="h-4 w-4 animate-spin" />
           Loading administration data…
         </div>
       ) : (
         <>
+          {tab === "overview" && stats && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+                {[
+                  { label: "Users", value: stats.users_count, note: "Active accounts" },
+                  { label: "Lost items", value: stats.lost_items_count, note: "Reported missing" },
+                  { label: "Found items", value: stats.found_items_count, note: "Reported found" },
+                  { label: "Needs review", value: stats.claims_under_review_count, note: "Claims queue" },
+                  { label: "Returned", value: stats.returned_items_count, note: "Items recovered" },
+                ].map((metric) => (
+                  <div key={metric.label} className="glass-card rounded-2xl p-5">
+                    <p className="section-eyebrow">{metric.label}</p>
+                    <p className="mt-2 text-3xl font-bold tracking-tight text-white">
+                      {metric.value}
+                    </p>
+                    <p className="mt-1 text-xs text-zinc-500">{metric.note}</p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-3">
+                <div className="glass-card rounded-2xl p-6">
+                  <p className="section-eyebrow">Recovery rate</p>
+                  <div className="mt-3 flex items-baseline justify-between">
+                    <p className="text-3xl font-bold text-white">{analytics.recoveryRate}%</p>
+                    <p className="text-xs text-zinc-400">
+                      {stats.returned_items_count} / {stats.found_items_count} returned
+                    </p>
+                  </div>
+                  <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-emerald-200 transition-all"
+                      style={{ width: `${analytics.recoveryRate}%` }}
+                    />
+                  </div>
+                  <p className="mt-3 text-xs text-zinc-500">
+                    Percentage of found campus items confirmed returned to their owners.
+                  </p>
+                </div>
+
+                <div className="glass-card rounded-2xl p-6">
+                  <p className="section-eyebrow">Top categories</p>
+                  <div className="mt-4 space-y-3">
+                    {analytics.topCategories.length === 0 ? (
+                      <p className="text-xs text-zinc-500">No item reports yet.</p>
+                    ) : (
+                      analytics.topCategories.map(([cat, count]) => (
+                        <div key={cat}>
+                          <div className="flex justify-between text-xs">
+                            <span className="capitalize text-zinc-300">{cat}</span>
+                            <span className="font-semibold text-white">{count}</span>
+                          </div>
+                          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-zinc-400 to-white"
+                              style={{ width: `${Math.round((count / analytics.maxCat) * 100)}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                <div className="glass-card rounded-2xl p-6">
+                  <p className="section-eyebrow">Campus hotspots</p>
+                  <div className="mt-4 space-y-3">
+                    {analytics.topLocations.length === 0 ? (
+                      <p className="text-xs text-zinc-500">No location data yet.</p>
+                    ) : (
+                      analytics.topLocations.map(([loc, count]) => (
+                        <div key={loc}>
+                          <div className="flex justify-between gap-2 text-xs">
+                            <span className="truncate text-zinc-300">{loc}</span>
+                            <span className="shrink-0 font-semibold text-white">{count}</span>
+                          </div>
+                          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-zinc-400 to-white"
+                              style={{ width: `${Math.round((count / analytics.maxLoc) * 100)}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-5">
+                <div>
+                  <p className="text-sm font-semibold text-white">Quick actions</p>
+                  <p className="text-xs text-zinc-400">
+                    Jump straight to pending claims, users, or colleges.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTab("claims")}
+                    className="btn-gradient rounded-lg px-4 py-2 text-xs font-semibold"
+                  >
+                    Review Claims ({queue.length})
+                  </button>
+                  {isSuperAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setTab("colleges")}
+                      className="btn-outline-glass rounded-lg px-4 py-2 text-xs font-medium"
+                    >
+                      Add College
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setTab("users")}
+                    className="btn-outline-glass rounded-lg px-4 py-2 text-xs font-medium"
+                  >
+                    Manage Users
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {tab === "claims" && (
             <div className="glass-card rounded-2xl p-6">
-              <h2 className="text-base font-semibold text-white">
-                Claims review queue ({queue.length})
-              </h2>
+              <div className="flex items-center justify-between border-b border-white/10 pb-4">
+                <div>
+                  <h2 className="text-lg font-semibold text-white">Claims review queue</h2>
+                  <p className="mt-0.5 text-xs text-zinc-400">
+                    Approve or reject claims that have no automated questions or reached max attempts.
+                  </p>
+                </div>
+                <span className="status-pill">{queue.length} pending</span>
+              </div>
+
               {queue.length === 0 ? (
-                <p className="mt-3 text-sm text-zinc-500">
-                  No claims currently awaiting manual review.
-                </p>
+                <div className="py-12 text-center">
+                  <CheckCircle2 className="mx-auto h-9 w-9 text-zinc-600" />
+                  <p className="mt-3 text-sm font-medium text-zinc-200">Queue is clear</p>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    No claims are waiting for manual review right now.
+                  </p>
+                </div>
               ) : (
-                <div className="mt-4 divide-y divide-white/10">
+                <div className="mt-4 space-y-4">
                   {queue.map((claim) => (
-                    <div key={claim.id} className="space-y-3 py-4">
-                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                        <div>
-                          <p className="text-sm font-semibold text-white">
-                            {claim.found_item_title ?? "Found item"}{" "}
-                            <span className="font-normal text-zinc-500">·</span>{" "}
-                            {claim.claimant_name ?? "Student"}
-                          </p>
-                          <p className="mt-0.5 text-xs text-zinc-400">
-                            Status: {claim.status.replace("_", " ")} · Attempts: {claim.attempt_count}
-                            {claim.college_name ? ` · ${claim.college_name}` : ""}
-                            {claim.found_item_status ? ` · Item: ${claim.found_item_status}` : ""}
+                    <article
+                      key={claim.id}
+                      className="rounded-xl border border-white/10 bg-black/30 p-5"
+                    >
+                      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={statusPillClass(claim.status)}>
+                              {claim.status.replace("_", " ")}
+                            </span>
+                            <span className="text-xs text-zinc-500">
+                              Attempts: {claim.attempt_count}
+                            </span>
+                            {claim.college_name && (
+                              <span className="text-xs text-zinc-500">· {claim.college_name}</span>
+                            )}
+                          </div>
+                          <h3 className="text-base font-semibold text-white">
+                            {claim.found_item_title ?? "Found item"}
+                          </h3>
+                          <p className="text-xs text-zinc-400">
+                            Claimed by <span className="text-zinc-200">{claim.claimant_name ?? "Student"}</span>
                           </p>
                           {claim.statement && (
-                            <p className="mt-1.5 rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs italic text-zinc-300">
-                              Claimant statement: &ldquo;{claim.statement}&rdquo;
+                            <p className="mt-2 rounded-lg border border-white/10 bg-zinc-950/60 px-3 py-2 text-xs text-zinc-300">
+                              <span className="font-semibold text-zinc-400">Statement: </span>
+                              {claim.statement}
                             </p>
                           )}
                         </div>
+
                         <div className="flex shrink-0 gap-2">
                           <button
                             type="button"
                             disabled={busyId === claim.id}
                             onClick={() => decideClaim(claim.id, "approved")}
-                            className="btn-gradient inline-flex items-center gap-1 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
+                            className="btn-gradient inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold"
                           >
                             <CheckCircle2 className="h-3.5 w-3.5" />
                             Approve
@@ -551,23 +660,30 @@ export default function AdminPage() {
                             type="button"
                             disabled={busyId === claim.id}
                             onClick={() => decideClaim(claim.id, "rejected")}
-                            className="inline-flex items-center gap-1 rounded-lg border border-red-400/30 bg-red-500/10 px-3.5 py-1.5 text-xs font-semibold text-red-200 hover:bg-red-500/20"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/30 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-200 hover:bg-red-500/20"
                           >
                             <XCircle className="h-3.5 w-3.5" />
                             Reject
                           </button>
                         </div>
                       </div>
-                      <input
-                        type="text"
-                        value={reviewNotes[claim.id] ?? ""}
-                        onChange={(e) =>
-                          setReviewNotes((prev) => ({ ...prev, [claim.id]: e.target.value }))
-                        }
-                        placeholder="Optional review note (saved in audit log & sent on rejection)…"
-                        className="form-input px-3 py-2 text-xs"
-                      />
-                    </div>
+
+                      <div className="mt-4">
+                        <label htmlFor={`note-${claim.id}`} className="mb-1 block text-[11px] font-medium text-zinc-400">
+                          Review note (optional)
+                        </label>
+                        <input
+                          id={`note-${claim.id}`}
+                          type="text"
+                          value={reviewNotes[claim.id] ?? ""}
+                          onChange={(e) =>
+                            setReviewNotes((prev) => ({ ...prev, [claim.id]: e.target.value }))
+                          }
+                          placeholder="Add context for audit log & rejection notice…"
+                          className="form-input px-3 py-2 text-xs"
+                        />
+                      </div>
+                    </article>
                   ))}
                 </div>
               )}
@@ -576,15 +692,13 @@ export default function AdminPage() {
 
           {tab === "users" && (
             <div className="glass-card rounded-2xl p-6">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-col gap-3 border-b border-white/10 pb-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h2 className="text-base font-semibold text-white">
-                    Users &amp; Permissions ({users.length})
-                  </h2>
-                  <p className="mt-1 text-xs text-zinc-400">
-                    {isSuperAdmin
-                      ? "Hierarchy: Developer Super Admin → College Admin → Student. You can assign roles and suspend or reactivate accounts."
-                      : "Hierarchy: Developer Super Admin → College Admin → Student. You can suspend or reactivate student accounts in your college."}
+                  <h2 className="text-lg font-semibold text-white">Users &amp; Roles</h2>
+                  <p className="mt-0.5 text-xs text-zinc-400">
+                    Hierarchy: <span className="text-zinc-200">Developer Super Admin</span> →{" "}
+                    <span className="text-zinc-200">College Admin</span> →{" "}
+                    <span className="text-zinc-200">Student</span>
                   </p>
                 </div>
                 <div className="relative w-full sm:w-64">
@@ -593,44 +707,34 @@ export default function AdminPage() {
                     type="search"
                     value={userSearch}
                     onChange={(e) => setUserSearch(e.target.value)}
-                    placeholder="Filter users by name/email…"
-                    className="form-input py-1.5 pl-8 pr-3 text-xs"
+                    placeholder="Search name, email, college…"
+                    className="form-input py-2 pl-8 pr-3 text-xs"
                   />
                 </div>
               </div>
-              <div className="mt-4 overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-white/10 text-zinc-500">
+
+              <div className="table-wrap mt-2">
+                <table className="w-full min-w-[640px] text-left text-xs">
+                  <thead className="border-b border-white/10 text-[11px] uppercase tracking-wider text-zinc-500">
                     <tr>
-                      <th className="py-2 pr-4 font-medium">User</th>
-                      <th className="py-2 pr-4 font-medium">College</th>
-                      <th className="py-2 pr-4 font-medium">Role</th>
-                      <th className="py-2 pr-4 font-medium">Status</th>
-                      <th className="py-2 font-medium">Actions</th>
+                      <th className="py-3 pr-4 font-medium">User</th>
+                      <th className="py-3 pr-4 font-medium">College</th>
+                      <th className="py-3 pr-4 font-medium">Role</th>
+                      <th className="py-3 pr-4 font-medium">Status</th>
+                      <th className="py-3 text-right font-medium">Action</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-white/5 text-zinc-300">
-                    {users
-                      .filter((u) => {
-                        const q = userSearch.trim().toLowerCase();
-                        if (!q) return true;
-                        return (
-                          u.full_name.toLowerCase().includes(q) ||
-                          u.email.toLowerCase().includes(q) ||
-                          (u.college_name ?? "").toLowerCase().includes(q)
-                        );
-                      })
-                      .map((u) => {
+                  <tbody className="divide-y divide-white/[0.06] text-zinc-300">
+                    {filteredUsers.map((u) => {
                       const isSelf = u.id === user?.id;
-                      const canToggleSuspend =
-                        !isSelf && (isSuperAdmin || u.role === "student");
+                      const canToggleSuspend = !isSelf && (isSuperAdmin || u.role === "student");
                       return (
-                        <tr key={u.id}>
-                          <td className="py-3 pr-4">
+                        <tr key={u.id} className="transition hover:bg-white/[0.02]">
+                          <td className="py-3.5 pr-4">
                             <p className="font-semibold text-white">{u.full_name}</p>
-                            <p className="text-[11px] text-zinc-500">{u.email}</p>
+                            <p className="mt-0.5 text-[11px] text-zinc-500">{u.email}</p>
                           </td>
-                          <td className="py-3 pr-4 text-zinc-400">
+                          <td className="py-3.5 pr-4 text-zinc-300">
                             {isSuperAdmin && colleges.length > 1 ? (
                               <select
                                 aria-label={`College for ${u.full_name}`}
@@ -639,7 +743,7 @@ export default function AdminPage() {
                                 onChange={(e) =>
                                   handleRoleChange(u, u.role, e.target.value || null)
                                 }
-                                className="form-input py-1 pl-2 pr-6 text-xs"
+                                className="form-input max-w-[200px] py-1.5 pl-2.5 pr-6 text-xs"
                               >
                                 {colleges.map((c) => (
                                   <option key={c.id} value={c.id}>
@@ -651,7 +755,7 @@ export default function AdminPage() {
                               u.college_name ?? "Unassigned"
                             )}
                           </td>
-                          <td className="py-3 pr-4">
+                          <td className="py-3.5 pr-4">
                             {isSuperAdmin && !isSelf ? (
                               <select
                                 aria-label={`Role for ${u.full_name}`}
@@ -663,42 +767,34 @@ export default function AdminPage() {
                                     e.target.value as "student" | "college_admin" | "super_admin"
                                   )
                                 }
-                                className="form-input py-1 pl-2 pr-6 text-xs"
+                                className="form-input max-w-[190px] py-1.5 pl-2.5 pr-6 text-xs"
                               >
                                 <option value="super_admin">Developer Super Admin</option>
                                 <option value="college_admin">College Admin</option>
                                 <option value="student">Student</option>
                               </select>
                             ) : (
-                              <span className="rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-medium text-zinc-200">
-                                {ROLE_LABELS[u.role]}
-                              </span>
+                              <span className="status-pill">{ROLE_LABELS[u.role]}</span>
                             )}
                           </td>
-                          <td className="py-3 pr-4">
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                                u.is_suspended
-                                  ? "border border-red-400/30 bg-red-500/10 text-red-200"
-                                  : "border border-emerald-400/30 bg-emerald-500/10 text-emerald-200"
-                              }`}
-                            >
+                          <td className="py-3.5 pr-4">
+                            <span className={statusPillClass(u.is_suspended ? "suspended" : "active")}>
                               {u.is_suspended ? "Suspended" : "Active"}
                             </span>
                           </td>
-                          <td className="py-3">
+                          <td className="py-3.5 text-right">
                             {canToggleSuspend ? (
                               <button
                                 type="button"
                                 disabled={busyId === u.id}
                                 onClick={() => handleToggleSuspend(u)}
-                                className="btn-outline-glass rounded-lg px-3 py-1 text-xs font-medium"
+                                className="btn-outline-glass rounded-lg px-3 py-1.5 text-xs font-medium"
                               >
                                 {u.is_suspended ? "Reactivate" : "Suspend"}
                               </button>
                             ) : (
                               <span className="text-[11px] text-zinc-600">
-                                {isSelf ? "You" : "Protected"}
+                                {isSelf ? "Current user" : "Protected"}
                               </span>
                             )}
                           </td>
@@ -713,68 +809,71 @@ export default function AdminPage() {
 
           {tab === "items" && (
             <div className="glass-card rounded-2xl p-6">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <h2 className="text-base font-semibold text-white">
-                  Listings moderation ({items.length})
-                </h2>
+              <div className="flex flex-col gap-3 border-b border-white/10 pb-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-lg font-semibold text-white">Listings moderation</h2>
+                  <p className="mt-0.5 text-xs text-zinc-400">
+                    Review and update the status of reported lost and found items.
+                  </p>
+                </div>
                 <div className="relative w-full sm:w-64">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
                   <input
                     type="search"
                     value={itemSearch}
                     onChange={(e) => setItemSearch(e.target.value)}
-                    placeholder="Filter listings by title/reporter…"
-                    className="form-input py-1.5 pl-8 pr-3 text-xs"
+                    placeholder="Search title, category, reporter…"
+                    className="form-input py-2 pl-8 pr-3 text-xs"
                   />
                 </div>
               </div>
-              {items.length === 0 ? (
-                <p className="mt-3 text-sm text-zinc-500">No items found in scope.</p>
+
+              {filteredItems.length === 0 ? (
+                <div className="py-12 text-center">
+                  <Package className="mx-auto h-9 w-9 text-zinc-600" />
+                  <p className="mt-3 text-sm font-medium text-zinc-200">No listings found</p>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    Reported lost and found items will appear here automatically.
+                  </p>
+                </div>
               ) : (
-                <div className="mt-4 overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b border-white/10 text-zinc-500">
+                <div className="table-wrap mt-2">
+                  <table className="w-full min-w-[640px] text-left text-xs">
+                    <thead className="border-b border-white/10 text-[11px] uppercase tracking-wider text-zinc-500">
                       <tr>
-                        <th className="py-2 pr-4 font-medium">Item</th>
-                        <th className="py-2 pr-4 font-medium">Type</th>
-                        <th className="py-2 pr-4 font-medium">Reporter</th>
-                        <th className="py-2 pr-4 font-medium">College</th>
-                        <th className="py-2 font-medium">Status</th>
+                        <th className="py-3 pr-4 font-medium">Item</th>
+                        <th className="py-3 pr-4 font-medium">Type</th>
+                        <th className="py-3 pr-4 font-medium">Reporter</th>
+                        <th className="py-3 pr-4 font-medium">College</th>
+                        <th className="py-3 text-right font-medium">Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-white/5 text-zinc-300">
-                      {items
-                        .filter((item) => {
-                          const q = itemSearch.trim().toLowerCase();
-                          if (!q) return true;
-                          return (
-                            item.title.toLowerCase().includes(q) ||
-                            item.category.toLowerCase().includes(q) ||
-                            (item.reporter_name ?? "").toLowerCase().includes(q)
-                          );
-                        })
-                        .map((item) => (
-                        <tr key={`${item.kind}-${item.id}`}>
-                          <td className="py-3 pr-4">
+                    <tbody className="divide-y divide-white/[0.06] text-zinc-300">
+                      {filteredItems.map((item) => (
+                        <tr key={`${item.kind}-${item.id}`} className="transition hover:bg-white/[0.02]">
+                          <td className="py-3.5 pr-4">
                             <p className="font-semibold text-white">{item.title}</p>
-                            <p className="text-[11px] capitalize text-zinc-500">
+                            <p className="mt-0.5 text-[11px] capitalize text-zinc-500">
                               {item.category.replace("_", " ")}
+                              {item.location ? ` · ${item.location}` : ""}
                             </p>
                           </td>
-                          <td className="py-3 pr-4 capitalize">{item.kind}</td>
-                          <td className="py-3 pr-4 text-zinc-400">
+                          <td className="py-3.5 pr-4">
+                            <span className="status-pill">{item.kind}</span>
+                          </td>
+                          <td className="py-3.5 pr-4 text-zinc-400">
                             {item.reporter_name ?? "Member"}
                           </td>
-                          <td className="py-3 pr-4 text-zinc-400">
+                          <td className="py-3.5 pr-4 text-zinc-400">
                             {item.college_name ?? "—"}
                           </td>
-                          <td className="py-3">
+                          <td className="py-3.5 text-right">
                             <select
                               aria-label={`Status for ${item.title}`}
                               disabled={busyId === `${item.kind}:${item.id}`}
                               value={item.status}
                               onChange={(e) => handleItemStatus(item, e.target.value)}
-                              className="form-input py-1 pl-2 pr-6 text-xs capitalize"
+                              className="form-input ml-auto max-w-[150px] py-1.5 pl-2.5 pr-6 text-xs capitalize"
                             >
                               {MODERATION_STATUSES.map((st) => (
                                 <option key={st} value={st}>
@@ -793,171 +892,248 @@ export default function AdminPage() {
           )}
 
           {tab === "colleges" && isSuperAdmin && (
-            <div className="glass-card rounded-2xl p-6">
-              <h2 className="flex items-center gap-2 text-base font-semibold text-white">
-                <Building2 className="h-4 w-4 text-zinc-200" />
-                Registered colleges ({colleges.length})
-              </h2>
-
+            <div className="space-y-6">
               <form
                 onSubmit={handleCreateCollege}
-                className="mt-4 space-y-3 rounded-xl border border-white/10 bg-black/25 p-4"
+                className="glass-card rounded-2xl p-6 space-y-6"
               >
-                <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                  1. College details
-                </p>
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <input
-                    required
-                    value={collegeName}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setCollegeName(val);
-                      if (!slugEdited) {
-                        setCollegeSlug(
-                          val
-                            .toLowerCase()
-                            .replace(/[^a-z0-9]+/g, "-")
-                            .replace(/^-+|-+$/g, "")
-                            .slice(0, 80)
-                        );
-                      }
-                    }}
-                    placeholder="College name *"
-                    className="form-input px-3 py-2 text-sm"
-                  />
-                  <input
-                    required
-                    value={collegeSlug}
-                    onChange={(e) => {
-                      setSlugEdited(true);
-                      setCollegeSlug(e.target.value);
-                    }}
-                    placeholder="slug (auto-generated) *"
-                    className="form-input px-3 py-2 text-sm"
-                  />
-                  <input
-                    value={collegeDomain}
-                    onChange={(e) => setCollegeDomain(e.target.value)}
-                    placeholder="domain (optional)"
-                    className="form-input px-3 py-2 text-sm"
-                  />
-                  <input
-                    value={collegeCity}
-                    onChange={(e) => setCollegeCity(e.target.value)}
-                    placeholder="city (optional)"
-                    className="form-input px-3 py-2 text-sm"
-                  />
+                <div className="border-b border-white/10 pb-4">
+                  <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
+                    <Building2 className="h-4 w-4 text-zinc-200" />
+                    Add a new college
+                  </h2>
+                  <p className="mt-0.5 text-xs text-zinc-400">
+                    Register a campus and optionally create its initial College Admin login in one step.
+                  </p>
                 </div>
 
-                <div className="border-t border-white/10 pt-3">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                    2. Initial College Admin account (optional)
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-zinc-500">
-                    Provide email and password (min 8 characters) to create this college&apos;s admin login immediately — auto-confirmed with no email verification required.
-                  </p>
-                  <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <input
-                      value={adminName}
-                      onChange={(e) => setAdminName(e.target.value)}
-                      placeholder="Admin full name"
-                      className="form-input px-3 py-2 text-sm"
-                    />
-                    <input
-                      type="email"
-                      value={adminEmail}
-                      onChange={(e) => setAdminEmail(e.target.value)}
-                      placeholder="Admin email (e.g. admin@college.ac.in)"
-                      className="form-input px-3 py-2 text-sm"
-                    />
-                    <div className="relative">
+                <div className="space-y-3">
+                  <p className="section-eyebrow">Step 1 · College details</p>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="college_name" className="mb-1.5 block text-xs font-medium text-zinc-300">
+                        College name *
+                      </label>
                       <input
-                        type={showAdminPassword ? "text" : "password"}
-                        minLength={8}
-                        value={adminPassword}
-                        onChange={(e) => setAdminPassword(e.target.value)}
-                        placeholder="Admin password (min 8 chars)"
-                        className="form-input w-full py-2 pl-3 pr-9 text-sm"
+                        id="college_name"
+                        required
+                        value={collegeName}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCollegeName(val);
+                          if (!slugEdited) {
+                            setCollegeSlug(
+                              val
+                                .toLowerCase()
+                                .replace(/[^a-z0-9]+/g, "-")
+                                .replace(/^-+|-+$/g, "")
+                                .slice(0, 80)
+                            );
+                          }
+                        }}
+                        placeholder="e.g., LD College of Engineering"
+                        className="form-input px-3.5 py-2.5 text-sm"
                       />
-                      <button
-                        type="button"
-                        aria-label={showAdminPassword ? "Hide password" : "Show password"}
-                        onClick={() => setShowAdminPassword((prev) => !prev)}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200"
-                      >
-                        {showAdminPassword ? (
-                          <EyeOff className="h-4 w-4" />
-                        ) : (
-                          <Eye className="h-4 w-4" />
-                        )}
-                      </button>
                     </div>
-                    <button
-                      type="submit"
-                      disabled={creatingCollege}
-                      className="btn-gradient inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold"
-                    >
-                      {creatingCollege && <Loader2 className="h-4 w-4 animate-spin" />}
-                      Add college
-                    </button>
+                    <div>
+                      <label htmlFor="college_slug" className="mb-1.5 block text-xs font-medium text-zinc-300">
+                        URL slug *
+                      </label>
+                      <input
+                        id="college_slug"
+                        required
+                        value={collegeSlug}
+                        onChange={(e) => {
+                          setSlugEdited(true);
+                          setCollegeSlug(e.target.value);
+                        }}
+                        placeholder="auto-generated"
+                        className="form-input px-3.5 py-2.5 font-mono text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="college_domain" className="mb-1.5 block text-xs font-medium text-zinc-300">
+                        Email domain (optional)
+                      </label>
+                      <input
+                        id="college_domain"
+                        value={collegeDomain}
+                        onChange={(e) => setCollegeDomain(e.target.value)}
+                        placeholder="Leave blank to auto-confirm signups"
+                        className="form-input px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="college_city" className="mb-1.5 block text-xs font-medium text-zinc-300">
+                        City (optional)
+                      </label>
+                      <input
+                        id="college_city"
+                        value={collegeCity}
+                        onChange={(e) => setCollegeCity(e.target.value)}
+                        placeholder="e.g., Vadodara"
+                        className="form-input px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
                   </div>
+                </div>
+
+                <div className="space-y-3 border-t border-white/10 pt-5">
+                  <div>
+                    <p className="section-eyebrow">Step 2 · Initial College Admin (optional)</p>
+                    <p className="mt-1 text-xs text-zinc-500">
+                      Creates an auto-confirmed College Admin login with no email verification needed.
+                    </p>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <div>
+                      <label htmlFor="admin_name" className="mb-1.5 block text-xs font-medium text-zinc-300">
+                        Admin full name
+                      </label>
+                      <input
+                        id="admin_name"
+                        value={adminName}
+                        onChange={(e) => setAdminName(e.target.value)}
+                        placeholder="Campus Admin"
+                        className="form-input px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="admin_email" className="mb-1.5 block text-xs font-medium text-zinc-300">
+                        Admin email
+                      </label>
+                      <input
+                        id="admin_email"
+                        type="email"
+                        value={adminEmail}
+                        onChange={(e) => setAdminEmail(e.target.value)}
+                        placeholder="admin@college.ac.in"
+                        className="form-input px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="admin_password" className="mb-1.5 block text-xs font-medium text-zinc-300">
+                        Admin password (min 8 chars)
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="admin_password"
+                          type={showAdminPassword ? "text" : "password"}
+                          minLength={8}
+                          value={adminPassword}
+                          onChange={(e) => setAdminPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="form-input py-2.5 pl-3.5 pr-10 text-sm"
+                        />
+                        <button
+                          type="button"
+                          aria-label={showAdminPassword ? "Hide password" : "Show password"}
+                          onClick={() => setShowAdminPassword((prev) => !prev)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200"
+                        >
+                          {showAdminPassword ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex justify-end border-t border-white/10 pt-4">
+                  <button
+                    type="submit"
+                    disabled={creatingCollege}
+                    className="btn-gradient inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold"
+                  >
+                    {creatingCollege && <Loader2 className="h-4 w-4 animate-spin" />}
+                    Register college
+                  </button>
                 </div>
               </form>
 
-              <div className="mt-4 divide-y divide-white/10">
-                {colleges.map((c) => (
-                  <div key={c.id} className="flex items-center justify-between py-3">
-                    <div>
-                      <p className="text-sm font-semibold text-white">{c.name}</p>
-                      <p className="text-xs text-zinc-400">
-                        {c.slug}
-                        {c.domain ? ` · ${c.domain}` : ""}
-                        {c.city ? ` · ${c.city}` : ""}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => toggleCollege(c.id, !c.is_active)}
-                      className="btn-outline-glass rounded-lg px-3 py-1 text-xs font-medium"
+              <div className="glass-card rounded-2xl p-6">
+                <h2 className="text-base font-semibold text-white">
+                  Registered colleges ({colleges.length})
+                </h2>
+                <div className="mt-4 divide-y divide-white/[0.07]">
+                  {colleges.map((c) => (
+                    <div
+                      key={c.id}
+                      className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      {c.is_active ? "Deactivate" : "Activate"}
-                    </button>
-                  </div>
-                ))}
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm font-semibold text-white">{c.name}</p>
+                          <span className={statusPillClass(c.is_active ? "active" : "suspended")}>
+                            {c.is_active ? "Active" : "Inactive"}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs text-zinc-400">
+                          <span className="font-mono">{c.slug}</span>
+                          {c.domain ? ` · ${c.domain}` : ""}
+                          {c.city ? ` · ${c.city}` : ""}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => toggleCollege(c.id, !c.is_active)}
+                        className="btn-outline-glass self-start rounded-lg px-3.5 py-1.5 text-xs font-medium sm:self-auto"
+                      >
+                        {c.is_active ? "Deactivate" : "Activate"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           )}
 
           {tab === "logs" && (
             <div className="glass-card rounded-2xl p-6">
-              <h2 className="text-base font-semibold text-white">Recent audit logs ({logs.length})</h2>
+              <div className="border-b border-white/10 pb-4">
+                <h2 className="text-lg font-semibold text-white">Recent audit logs</h2>
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  Append-only record of admin actions, role updates, claim decisions, and handovers.
+                </p>
+              </div>
               {logs.length === 0 ? (
-                <p className="mt-3 text-sm text-zinc-500">No audit records yet.</p>
+                <div className="py-12 text-center">
+                  <ClipboardList className="mx-auto h-9 w-9 text-zinc-600" />
+                  <p className="mt-3 text-sm font-medium text-zinc-200">No audit entries yet</p>
+                </div>
               ) : (
-                <div className="mt-3 overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b border-white/10 text-zinc-500">
+                <div className="table-wrap mt-2">
+                  <table className="w-full min-w-[680px] text-left text-xs">
+                    <thead className="border-b border-white/10 text-[11px] uppercase tracking-wider text-zinc-500">
                       <tr>
-                        <th className="py-2 pr-4 font-medium">Action</th>
-                        <th className="py-2 pr-4 font-medium">Actor</th>
-                        <th className="py-2 pr-4 font-medium">Entity</th>
-                        <th className="py-2 pr-4 font-medium">Details</th>
-                        <th className="py-2 font-medium">Timestamp</th>
+                        <th className="py-3 pr-4 font-medium">Action</th>
+                        <th className="py-3 pr-4 font-medium">Actor</th>
+                        <th className="py-3 pr-4 font-medium">Entity</th>
+                        <th className="py-3 pr-4 font-medium">Details</th>
+                        <th className="py-3 text-right font-medium">Timestamp</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-white/5 text-zinc-300">
+                    <tbody className="divide-y divide-white/[0.06] text-zinc-300">
                       {logs.map((log) => (
-                        <tr key={log.id}>
-                          <td className="py-2 pr-4 font-medium text-white">{log.action}</td>
-                          <td className="py-2 pr-4 text-zinc-300">{log.actor_name ?? "System"}</td>
-                          <td className="py-2 pr-4">{log.entity_type}</td>
-                          <td className="max-w-xs truncate py-2 pr-4 text-zinc-500">
+                        <tr key={log.id} className="transition hover:bg-white/[0.02]">
+                          <td className="py-3 pr-4">
+                            <span className="status-pill">{log.action.replace(/_/g, " ")}</span>
+                          </td>
+                          <td className="py-3 pr-4 font-medium text-zinc-200">
+                            {log.actor_name ?? "System"}
+                          </td>
+                          <td className="py-3 pr-4 font-mono text-[11px] text-zinc-400">
+                            {log.entity_type}
+                          </td>
+                          <td className="max-w-xs truncate py-3 pr-4 text-zinc-500">
                             {Object.keys(log.details ?? {}).length
                               ? JSON.stringify(log.details)
                               : "—"}
                           </td>
-                          <td className="py-2 text-zinc-500">
+                          <td className="whitespace-nowrap py-3 text-right text-zinc-500">
                             {new Date(log.created_at).toLocaleString()}
                           </td>
                         </tr>

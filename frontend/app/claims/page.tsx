@@ -31,6 +31,7 @@ function ClaimsContent() {
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, Record<string, string>>>({});
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
   const [resultBanner, setResultBanner] = useState<string | null>(null);
+  const [filter, setFilter] = useState<"active" | "past" | "all">("active");
   const [error, setError] = useState<string | null>(null);
 
   const loadClaims = useCallback(async () => {
@@ -185,14 +186,40 @@ function ClaimsContent() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
-          Claims &amp; Ownership Verification
-        </h1>
-        <p className="mt-1 text-sm text-zinc-400">
-          Answers are checked against salted hashes on the backend. Private details are never
-          exposed to the browser.
-        </p>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="section-eyebrow">Ownership verification</p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+            Claims &amp; Handover
+          </h1>
+          <p className="mt-1 text-sm text-zinc-400">
+            Verify ownership with salted-hash answers, then complete handoff using Pickup QR / OTP.
+          </p>
+        </div>
+        {claims.length > 0 && (
+          <div className="inline-flex rounded-full border border-white/10 bg-white/[0.03] p-1">
+            {(
+              [
+                { id: "active", label: "Active" },
+                { id: "past", label: "Completed" },
+                { id: "all", label: "All" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setFilter(opt.id)}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                  filter === opt.id
+                    ? "bg-white/15 text-white"
+                    : "text-zinc-400 hover:text-zinc-100"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {resultBanner && (
@@ -253,18 +280,20 @@ function ClaimsContent() {
           {[
             {
               heading: "Active claims",
+              visible: filter === "active" || filter === "all",
               list: claims.filter(
                 (c) => !["completed", "rejected", "cancelled"].includes(c.status)
               ),
             },
             {
               heading: "Past / completed claims",
+              visible: filter === "past" || filter === "all",
               list: claims.filter((c) =>
                 ["completed", "rejected", "cancelled"].includes(c.status)
               ),
             },
           ]
-            .filter((group) => group.list.length > 0)
+            .filter((group) => group.visible && group.list.length > 0)
             .map((group) => (
               <div key={group.heading} className="space-y-3">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
@@ -281,20 +310,39 @@ function ClaimsContent() {
                     >
                       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                         <div>
-                          <span className="inline-flex items-center rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-200">
+                          <span
+                            className={`status-pill ${
+                              claim.status === "completed" || claim.status === "verified"
+                                ? "status-pill-success"
+                                : claim.status === "rejected" || claim.status === "cancelled"
+                                ? "status-pill-danger"
+                                : "status-pill-warn"
+                            }`}
+                          >
                             {claim.status === "completed"
                               ? isClaimant
                                 ? "Received"
                                 : "Returned"
                               : claim.status.replace("_", " ")}
                           </span>
-                          <h2 className="mt-2 text-lg font-semibold text-white">
+                          <h2 className="mt-2.5 text-lg font-semibold text-white">
                             {claim.found_item_title ?? "Found item claim"}
                           </h2>
-                          <p className="mt-1 text-xs text-zinc-400">
-                            Attempts used: {claim.attempt_count} / {claim.max_attempts}
-                            {claim.requires_admin_review && " · Admin review required"}
-                          </p>
+                          <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+                            <span className="text-zinc-200">1. Claimed</span>
+                            <span className="text-zinc-600">→</span>
+                            <span className={claim.status === "verified" || claim.status === "completed" ? "text-emerald-300" : "text-zinc-200"}>
+                              2. Verify
+                            </span>
+                            <span className="text-zinc-600">→</span>
+                            <span className={claim.status === "completed" ? "text-emerald-300" : claim.status === "verified" ? "text-zinc-200" : "text-zinc-600"}>
+                              3. Handover QR
+                            </span>
+                            <span className="text-zinc-700">|</span>
+                            <span>
+                              Attempts: {claim.attempt_count}/{claim.max_attempts}
+                            </span>
+                          </div>
                         </div>
 
                         {(claim.status === "verified" || claim.status === "completed") && (

@@ -250,19 +250,42 @@ export default function MatchesPage() {
         {matches.map((match) => (
           <article key={match.id} className="glass-card rounded-2xl p-6">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-              <div>
-                <span className="inline-flex items-center rounded-full border border-white/20 bg-white/[0.08] px-3 py-1 text-xs font-semibold text-zinc-100">
+              <div className="space-y-2">
+                <span className="status-pill status-pill-success">
                   {Math.round(match.overall_score * 100)}% similarity
                 </span>
-                <h3 className="mt-2 text-lg font-semibold text-white">
-                  {match.lost_item?.title ?? "Lost item"}{" "}
-                  <span className="font-normal text-zinc-500">↔</span>{" "}
-                  {match.found_item?.title ?? "Found item"}
-                </h3>
-                <p className="mt-1 text-xs text-zinc-400">
-                  Lost at: {match.lost_item?.location ?? "Unknown"} · Found at:{" "}
-                  {match.found_item?.location ?? "Unknown"}
-                </p>
+                <div className="grid gap-3 pt-1 sm:grid-cols-2">
+                  <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-black/30 p-3">
+                    {match.lost_item?.image_url && (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={match.lost_item.image_url}
+                        alt={match.lost_item.title}
+                        className="h-12 w-12 shrink-0 rounded-lg bg-zinc-900 object-cover"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Lost report</p>
+                      <p className="truncate text-sm font-semibold text-white">{match.lost_item?.title ?? "Lost item"}</p>
+                      <p className="truncate text-[11px] text-zinc-400">{match.lost_item?.location ?? "Unknown"}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-black/30 p-3">
+                    {match.found_item?.image_url && (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={match.found_item.image_url}
+                        alt={match.found_item.title}
+                        className="h-12 w-12 shrink-0 rounded-lg bg-zinc-900 object-cover"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Found item</p>
+                      <p className="truncate text-sm font-semibold text-white">{match.found_item?.title ?? "Found item"}</p>
+                      <p className="truncate text-[11px] text-zinc-400">{match.found_item?.location ?? "Unknown"}</p>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <div className="flex shrink-0 items-center gap-2">

@@ -134,14 +134,19 @@ export default function ReportLostPage() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-6" noValidate>
-        <ItemImageUpload
+      <form onSubmit={handleSubmit(onSubmit)} className="mt-7 space-y-7" noValidate>
+        <div className="space-y-3">
+          <p className="section-eyebrow">Step 1 · Reference photo (optional)</p>
+          <ItemImageUpload
           label="Reference photograph (optional)"
           helperText="You can submit this report even without a photograph."
           onUploaded={(path) => setImagePath(path)}
         />
+        </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-4 border-t border-white/10 pt-6">
+          <p className="section-eyebrow">Step 2 · Describe your lost item</p>
+          <div className="grid gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label htmlFor="title" className="mb-1.5 block text-xs font-medium text-zinc-300">
               Item title *
@@ -211,6 +216,7 @@ export default function ReportLostPage() {
               Additional description
             </label>
             <textarea id="description" rows={3} {...register("description")} placeholder="Any extra context that helps identify your item." className="form-input px-3.5 py-2.5 text-sm" />
+          </div>
           </div>
         </div>
 

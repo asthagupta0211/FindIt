@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { LogOut, MapPin, MessageSquareLock, ShieldCheck, Sparkles, Camera, FileSearch, Loader2 } from "lucide-react";
+import { MapPin, MessageSquareLock, ShieldCheck, Sparkles, Camera, FileSearch, Loader2 } from "lucide-react";
 import { apiFetch, getCachedData, setCachedData, type MyItemsResponse } from "@/lib/api";
 import { useAuth } from "@/hooks/use-auth";
 
@@ -48,7 +48,7 @@ const quickActions = [
 
 export default function DashboardPage() {
   const router = useRouter();
-  const { user, loading, logout } = useAuth();
+  const { user, loading } = useAuth();
   const isAdmin = user?.role === "college_admin" || user?.role === "super_admin";
   const [items, setItems] = useState<MyItemsResponse | null>(null);
   const [itemsError, setItemsError] = useState<string | null>(null);
@@ -114,54 +114,46 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <section className="glass-card rounded-2xl p-6 sm:p-8">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <section className="glass-card rounded-2xl p-6 sm:p-7">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              {ROLE_LABELS[user.role]}
-            </p>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-              Welcome, {user.full_name}
+            <p className="section-eyebrow">{ROLE_LABELS[user.role]}</p>
+            <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+              Welcome back, {user.full_name}
             </h1>
             <p className="mt-1 text-sm text-zinc-400">{user.email}</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Link
               href="/report-found"
-              className="btn-gradient rounded-lg px-4 py-2 text-xs font-semibold"
+              className="btn-gradient rounded-xl px-4 py-2.5 text-xs font-semibold"
             >
-              Report Found
+              + Report Found
             </Link>
             <Link
               href="/report-lost"
-              className="btn-outline-glass rounded-lg px-4 py-2 text-xs font-medium"
+              className="btn-outline-glass rounded-xl px-4 py-2.5 text-xs font-medium"
             >
-              Report Lost
+              + Report Lost
             </Link>
-            <button
-              type="button"
-              onClick={logout}
-              className="btn-outline-glass inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-medium text-red-200 hover:border-red-400/40 hover:bg-red-500/10"
-            >
-              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              Log out
-            </button>
           </div>
         </div>
       </section>
 
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {quickActions.map(({ href, title, description, icon: Icon }) => (
           <Link
             key={href}
             href={href}
-            className="glass-card rounded-xl p-5 transition hover:border-white/25"
+            className="glass-card group flex items-start gap-4 rounded-2xl p-5 transition hover:border-white/25"
           >
-            <div className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-zinc-900 text-zinc-200">
+            <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-zinc-200 transition group-hover:border-white/25 group-hover:bg-white/[0.08]">
               <Icon className="h-4 w-4" aria-hidden="true" />
             </div>
-            <h2 className="text-sm font-semibold text-zinc-100">{title}</h2>
-            <p className="mt-1 text-xs leading-5 text-zinc-400">{description}</p>
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-white">{title}</h2>
+              <p className="mt-1 text-xs leading-5 text-zinc-400">{description}</p>
+            </div>
           </Link>
         ))}
       </section>
@@ -203,9 +195,12 @@ export default function DashboardPage() {
                 </div>
               ))
             ) : (
-              <p className="rounded-xl border border-dashed border-white/15 p-4 text-xs text-zinc-500">
-                No found items reported yet.
-              </p>
+              <div className="rounded-xl border border-dashed border-white/15 p-6 text-center">
+                <p className="text-xs text-zinc-400">No found items reported yet.</p>
+                <Link href="/report-found" className="btn-outline-glass mt-3 inline-block rounded-lg px-3.5 py-1.5 text-xs font-medium">
+                  Report a found item
+                </Link>
+              </div>
             )}
           </div>
         </div>
@@ -244,9 +239,12 @@ export default function DashboardPage() {
                 </div>
               ))
             ) : (
-              <p className="rounded-xl border border-dashed border-white/15 p-4 text-xs text-zinc-500">
-                No lost items reported yet.
-              </p>
+              <div className="rounded-xl border border-dashed border-white/15 p-6 text-center">
+                <p className="text-xs text-zinc-400">No lost items reported yet.</p>
+                <Link href="/report-lost" className="btn-outline-glass mt-3 inline-block rounded-lg px-3.5 py-1.5 text-xs font-medium">
+                  Report a lost item
+                </Link>
+              </div>
             )}
           </div>
         </div>

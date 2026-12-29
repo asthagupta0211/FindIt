@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Bell, CheckCheck, CheckCircle2, Loader2, MessageSquareLock, QrCode, Send } from "lucide-react";
 import {
@@ -34,6 +34,11 @@ function MessagesContent() {
   const [showQrPanel, setShowQrPanel] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages.length, activeClaimId]);
 
   const loadInbox = useCallback(async () => {
     const cachedConvs = getCachedData<ConversationSummary[]>("convs");
@@ -407,9 +412,9 @@ function MessagesContent() {
                   </div>
                 )}
 
-                <div className="flex-1 space-y-3 overflow-y-auto p-5">
+                <div className="max-h-[420px] flex-1 space-y-3 overflow-y-auto p-5">
                   {messages.length === 0 ? (
-                    <p className="text-center text-xs text-zinc-500">
+                    <p className="py-12 text-center text-xs text-zinc-500">
                       Say hello to coordinate a safe pickup on campus.
                     </p>
                   ) : (
@@ -420,7 +425,7 @@ function MessagesContent() {
                       >
                         <div
                           className={cn(
-                            "max-w-[80%] rounded-2xl px-4 py-2.5 text-sm",
+                            "max-w-[80%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed",
                             m.is_mine
                               ? "bg-gradient-to-b from-white to-zinc-300 text-zinc-950"
                               : "border border-white/10 bg-white/[0.06] text-zinc-100"
@@ -438,6 +443,7 @@ function MessagesContent() {
                       </div>
                     ))
                   )}
+                  <div ref={messagesEndRef} />
                 </div>
 
                 <form

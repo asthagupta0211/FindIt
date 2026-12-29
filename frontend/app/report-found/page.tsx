@@ -200,8 +200,10 @@ export default function ReportFoundPage() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-6" noValidate>
-        <ItemImageUpload
+      <form onSubmit={handleSubmit(onSubmit)} className="mt-7 space-y-7" noValidate>
+        <div className="space-y-4">
+          <p className="section-eyebrow">Step 1 · Photo &amp; AI scan</p>
+          <ItemImageUpload
           label="Item photograph"
           required
           helperText="Required: upload a clear photo (JPEG, PNG, or WebP, max 5 MB), then run Gemma 4 to pre-fill attributes."
@@ -303,7 +305,11 @@ export default function ReportFoundPage() {
           </div>
         )}
 
-        <div className="grid gap-4 sm:grid-cols-2">
+        </div>
+
+        <div className="space-y-4 border-t border-white/10 pt-6">
+          <p className="section-eyebrow">Step 2 · Item details &amp; location</p>
+          <div className="grid gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label htmlFor="title" className="mb-1.5 block text-xs font-medium text-zinc-300">
               Item title *
@@ -384,9 +390,11 @@ export default function ReportFoundPage() {
             </label>
             <textarea id="description" rows={3} {...register("description")} placeholder="General condition — do NOT include secret identifying marks here." className="form-input px-3.5 py-2.5 text-sm" />
           </div>
+          </div>
         </div>
 
         <div className="rounded-2xl border border-white/15 bg-black/35 p-5">
+          <p className="section-eyebrow mb-2">Step 3 · Private verification</p>
           <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
             <Lock className="h-4 w-4 text-zinc-300" aria-hidden="true" />
             Private identifying details (never shown publicly)

@@ -83,7 +83,6 @@ class AdminItemModerationRow(BaseModel):
     title: str
     category: str
     status: str
-    is_high_value: bool = False
     created_at: datetime
 
 

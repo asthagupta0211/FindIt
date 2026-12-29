@@ -20,7 +20,6 @@ const lostItemSchema = z.object({
   last_known_location: z.string().min(2, "Enter last known campus location.").max(160),
   lost_date: z.string().optional(),
   lost_time_approx: z.string().max(60).optional(),
-  estimated_value_tier: z.enum(["low", "standard", "high"]),
 });
 
 type LostItemFormValues = z.infer<typeof lostItemSchema>;
@@ -41,7 +40,6 @@ export default function ReportLostPage() {
     resolver: zodResolver(lostItemSchema),
     defaultValues: {
       category: "unknown",
-      estimated_value_tier: "standard",
     },
   });
 
@@ -172,22 +170,11 @@ export default function ReportLostPage() {
             <input id="color" type="text" {...register("color")} placeholder="e.g., Navy blue" className="form-input px-3.5 py-2.5 text-sm" />
           </div>
 
-          <div>
+          <div className="sm:col-span-2">
             <label htmlFor="brand" className="mb-1.5 block text-xs font-medium text-zinc-300">
               Brand
             </label>
             <input id="brand" type="text" {...register("brand")} placeholder="e.g., Wildcraft, Samsung" className="form-input px-3.5 py-2.5 text-sm" />
-          </div>
-
-          <div>
-            <label htmlFor="estimated_value_tier" className="mb-1.5 block text-xs font-medium text-zinc-300">
-              Estimated value tier
-            </label>
-            <select id="estimated_value_tier" {...register("estimated_value_tier")} className="form-input px-3.5 py-2.5 text-sm">
-              <option value="low">Low</option>
-              <option value="standard">Standard</option>
-              <option value="high">High</option>
-            </select>
           </div>
 
           <div className="sm:col-span-2">

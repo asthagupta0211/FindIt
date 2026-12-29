@@ -30,9 +30,7 @@ const foundItemSchema = z.object({
   found_date: z.string().min(1, "Select the date found."),
   found_time_approx: z.string().max(60).optional(),
   contact_preference: z.enum(["in_app_only", "campus_desk"]),
-  estimated_value_tier: z.enum(["low", "standard", "high"]),
   private_notes: z.string().max(1000).optional(),
-  is_high_value: z.boolean().optional(),
   verification_questions: z
     .array(
       z.object({
@@ -71,8 +69,6 @@ export default function ReportFoundPage() {
       category: "unknown",
       found_date: today,
       contact_preference: "in_app_only",
-      estimated_value_tier: "standard",
-      is_high_value: false,
       verification_questions: [],
     },
   });
@@ -362,24 +358,13 @@ export default function ReportFoundPage() {
             <input id="found_time_approx" type="text" {...register("found_time_approx")} placeholder="e.g., Around 3:30 PM" className="form-input px-3.5 py-2.5 text-sm" />
           </div>
 
-          <div>
+          <div className="sm:col-span-2">
             <label htmlFor="contact_preference" className="mb-1.5 block text-xs font-medium text-zinc-300">
               Contact preference
             </label>
             <select id="contact_preference" {...register("contact_preference")} className="form-input px-3.5 py-2.5 text-sm">
               <option value="in_app_only">Secure in-app messaging after verification</option>
               <option value="campus_desk">Handed over to campus lost &amp; found desk</option>
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="estimated_value_tier" className="mb-1.5 block text-xs font-medium text-zinc-300">
-              Estimated value tier
-            </label>
-            <select id="estimated_value_tier" {...register("estimated_value_tier")} className="form-input px-3.5 py-2.5 text-sm">
-              <option value="low">Low (stationery, bottle, umbrella)</option>
-              <option value="standard">Standard (bag, keys, clothing)</option>
-              <option value="high">High (phone, laptop, wallet — admin review)</option>
             </select>
           </div>
 

@@ -88,7 +88,7 @@ async def create_claim(
 
     found_resp = (
         admin_client.table(Tables.FOUND_ITEMS)
-        .select("id, college_id, finder_id, status, is_high_value")
+        .select("id, college_id, finder_id, status")
         .eq("id", str(payload.found_item_id))
         .maybe_single()
         .execute()
@@ -120,7 +120,6 @@ async def create_claim(
     prompts = get_question_prompts(str(payload.found_item_id))
     manual_review = (
         is_item_manual_review_required(str(payload.found_item_id))
-        or bool(found_item.get("is_high_value"))
         or len(prompts) == 0
     )
     initial_status = (

@@ -658,7 +658,6 @@ export default function AdminPage() {
                             <p className="font-semibold text-white">{item.title}</p>
                             <p className="text-[11px] capitalize text-zinc-500">
                               {item.category.replace("_", " ")}
-                              {item.is_high_value ? " · High value" : ""}
                             </p>
                           </td>
                           <td className="py-3 pr-4 capitalize">{item.kind}</td>

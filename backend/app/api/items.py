@@ -156,7 +156,6 @@ def _map_found_item(row: dict, signed_urls: dict[str, str] | None = None) -> Fou
         image_path=img_path,
         image_url=img_url,
         status=row.get("status") or "open",
-        estimated_value_tier="high" if row.get("is_high_value") else "standard",
         ai_analyzed=bool(row.get("ai_analysis_completed", False)),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
@@ -186,7 +185,6 @@ def _map_lost_item(row: dict, signed_urls: dict[str, str] | None = None) -> Lost
         image_path=img_path,
         image_url=img_url,
         status=row.get("status") or "open",
-        estimated_value_tier="high" if row.get("is_high_value") else "standard",
         ai_analyzed=False,
         created_at=row["created_at"],
         updated_at=row["updated_at"],
@@ -285,7 +283,6 @@ async def report_found_item(
     _validate_image_ownership(payload.image_path, college_id, user_id)
 
     admin_client = get_supabase_admin_client()
-    is_high_value = payload.is_high_value or payload.estimated_value_tier == "high"
 
     found_row = {
         "college_id": college_id,
@@ -298,7 +295,7 @@ async def report_found_item(
         "campus_location": payload.found_location.strip(),
         "found_at": _date_to_iso_ts(payload.found_date),
         "contact_preference": payload.contact_preference,
-        "is_high_value": is_high_value,
+        "is_high_value": False,
         "image_path": payload.image_path,
         "status": ItemStatus.OPEN.value,
         "ai_analysis_completed": payload.ai_features is not None,
@@ -444,7 +441,7 @@ async def report_lost_item(
         "description": description_value,
         "last_known_location": payload.last_known_location.strip(),
         "lost_at": _date_to_iso_ts(payload.lost_date),
-        "is_high_value": payload.estimated_value_tier == "high",
+        "is_high_value": False,
         "reference_image_path": payload.image_path,
         "status": ItemStatus.OPEN.value,
     }

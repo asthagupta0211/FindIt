@@ -8,7 +8,6 @@ from pydantic import BaseModel, Field
 
 
 ContactPreference = Literal["in_app_only", "campus_desk"]
-ValueTier = Literal["low", "standard", "high"]
 
 
 class ExtractedItemAttributes(BaseModel):
@@ -50,13 +49,11 @@ class FoundItemCreate(BaseModel):
     found_date: date
     found_time_approx: Optional[str] = Field(default=None, max_length=60)
     contact_preference: ContactPreference = "in_app_only"
-    estimated_value_tier: ValueTier = "standard"
     image_path: Optional[str] = Field(default=None, max_length=400)
     ai_features: Optional[ExtractedItemAttributes] = None
 
     # Strictly stored in item_private_details (never returned publicly)
     private_notes: Optional[str] = Field(default=None, max_length=1000)
-    is_high_value: bool = False
 
     # Optional private Q&A — answers are hashed immediately with scrypt
     verification_questions: list[VerificationQuestionInput] = Field(
@@ -74,7 +71,6 @@ class LostItemCreate(BaseModel):
     last_known_location: str = Field(..., min_length=2, max_length=160)
     lost_date: Optional[date] = None
     lost_time_approx: Optional[str] = Field(default=None, max_length=60)
-    estimated_value_tier: ValueTier = "standard"
     image_path: Optional[str] = Field(default=None, max_length=400)
     ai_features: Optional[ExtractedItemAttributes] = None
 
@@ -97,7 +93,6 @@ class FoundItemResponse(BaseModel):
     image_path: Optional[str] = None
     image_url: Optional[str] = None
     status: str
-    estimated_value_tier: str
     ai_analyzed: bool = False
     created_at: datetime
     updated_at: datetime
@@ -119,7 +114,6 @@ class LostItemResponse(BaseModel):
     image_path: Optional[str] = None
     image_url: Optional[str] = None
     status: str
-    estimated_value_tier: str
     ai_analyzed: bool = False
     created_at: datetime
     updated_at: datetime

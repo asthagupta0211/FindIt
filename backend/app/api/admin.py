@@ -164,7 +164,7 @@ async def get_admin_bootstrap(
     def _fetch_found():
         q = (
             admin_client.table(Tables.FOUND_ITEMS)
-            .select("id, college_id, finder_id, title, category, status, is_high_value, created_at")
+            .select("id, college_id, finder_id, title, category, status, created_at")
             .order("created_at", desc=True)
             .limit(100)
         )
@@ -175,7 +175,7 @@ async def get_admin_bootstrap(
     def _fetch_lost():
         q = (
             admin_client.table(Tables.LOST_ITEMS)
-            .select("id, college_id, reporter_id, title, category, status, is_high_value, created_at")
+            .select("id, college_id, reporter_id, title, category, status, created_at")
             .order("created_at", desc=True)
             .limit(100)
         )
@@ -313,7 +313,6 @@ async def get_admin_bootstrap(
                 title=r["title"],
                 category=r["category"],
                 status=r["status"],
-                is_high_value=bool(r.get("is_high_value", False)),
                 created_at=r["created_at"],
             )
         )
@@ -329,7 +328,6 @@ async def get_admin_bootstrap(
                 title=r["title"],
                 category=r["category"],
                 status=r["status"],
-                is_high_value=bool(r.get("is_high_value", False)),
                 created_at=r["created_at"],
             )
         )
@@ -827,7 +825,6 @@ async def list_items_for_moderation(
                 title=r["title"],
                 category=r["category"],
                 status=r["status"],
-                is_high_value=bool(r.get("is_high_value", False)),
                 created_at=r["created_at"],
             )
         )
@@ -843,7 +840,6 @@ async def list_items_for_moderation(
                 title=r["title"],
                 category=r["category"],
                 status=r["status"],
-                is_high_value=bool(r.get("is_high_value", False)),
                 created_at=r["created_at"],
             )
         )

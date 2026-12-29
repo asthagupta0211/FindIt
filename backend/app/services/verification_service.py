@@ -26,15 +26,8 @@ def _parse_iso_dt(value: str | datetime | None) -> Optional[datetime]:
 
 
 def is_item_manual_review_required(found_item_id: str) -> bool:
-    admin_client = get_supabase_admin_client()
-    resp = (
-        admin_client.table(Tables.FOUND_ITEMS)
-        .select("is_high_value")
-        .eq("id", found_item_id)
-        .maybe_single()
-        .execute()
-    )
-    return bool(resp and resp.data and resp.data.get("is_high_value"))
+    """High-value manual review gate removed; review triggers only on 0 questions or max failed attempts."""
+    return False
 
 
 def get_question_prompts(found_item_id: str) -> list[dict]:

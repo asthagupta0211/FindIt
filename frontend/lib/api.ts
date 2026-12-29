@@ -71,7 +71,6 @@ export interface FoundItem {
   image_path?: string | null;
   image_url?: string | null;
   status: string;
-  estimated_value_tier: string;
   ai_analyzed: boolean;
   created_at: string;
   updated_at: string;
@@ -93,7 +92,6 @@ export interface LostItem {
   image_path?: string | null;
   image_url?: string | null;
   status: string;
-  estimated_value_tier: string;
   ai_analyzed: boolean;
   created_at: string;
   updated_at: string;
@@ -277,7 +275,6 @@ export interface AdminItemModerationRow {
   title: string;
   category: string;
   status: string;
-  is_high_value: boolean;
   created_at: string;
 }
 

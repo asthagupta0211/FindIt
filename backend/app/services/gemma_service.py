@@ -160,9 +160,12 @@ def analyze_item_image_with_gemma(image_bytes: bytes, content_type: str) -> Extr
             "The 'google-genai' package is not installed. Run 'pip install -r requirements.txt' in backend/.",
         ) from exc
 
-    # Try configured Gemma 4 model with short retry on transient 503, then alternate Gemma 4 model (NEVER Gemini!)
-    candidate_models = [model_name]
-    for alt in ("gemma-4-26b-a4b-it", "gemma-4-31b-it"):
+    # Prefer gemma-4-26b-a4b-it first (fast MoE Gemma 4 model, avoids 31b 503 timeouts);
+    # fall back only to other Gemma 4 models — NEVER Gemini.
+    candidate_models = ["gemma-4-26b-a4b-it"]
+    if model_name not in candidate_models:
+        candidate_models.append(model_name)
+    for alt in ("gemma-4-31b-it",):
         if alt not in candidate_models:
             candidate_models.append(alt)
 

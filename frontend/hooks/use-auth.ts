@@ -1,7 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { apiFetch, ApiError, type UserProfile } from "@/lib/api";
+import {
+  apiFetch,
+  ApiError,
+  getCachedData,
+  invalidateCachedData,
+  setCachedData,
+  type UserProfile,
+} from "@/lib/api";
+
+interface CachedAuthEnvelope {
+  tokenSuffix: string;
+  user: UserProfile;
+}
 
 export function useAuth() {
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -13,19 +25,32 @@ export function useAuth() {
         ? window.localStorage.getItem("findit_access_token")
         : null;
     if (!token) {
+      invalidateCachedData(["me"]);
       setUser(null);
       setLoading(false);
       return;
     }
+
+    const tokenSuffix = token.slice(-16);
+    const cached = getCachedData<CachedAuthEnvelope>("me");
+    if (cached && cached.tokenSuffix === tokenSuffix) {
+      setUser(cached.user);
+      setLoading(false);
+    }
+
     try {
       const profile = await apiFetch<UserProfile>("/auth/me");
       setUser(profile);
+      setCachedData<CachedAuthEnvelope>("me", { tokenSuffix, user: profile });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401 && typeof window !== "undefined") {
         window.localStorage.removeItem("findit_access_token");
         window.localStorage.removeItem("findit_refresh_token");
+        invalidateCachedData(["me"]);
+        setUser(null);
+      } else if (!cached) {
+        setUser(null);
       }
-      setUser(null);
     } finally {
       setLoading(false);
     }

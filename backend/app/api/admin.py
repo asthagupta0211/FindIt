@@ -1,5 +1,6 @@
 """College Administrator and Platform Super Administrator routes (aligned with live Supabase DB)."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Literal
 from uuid import UUID
@@ -12,6 +13,7 @@ from app.core.security import invalidate_user_auth_cache, require_roles
 from app.database.models import ClaimStatus, ItemStatus, Tables, UserRole
 from app.database.supabase import get_supabase_admin_client
 from app.schemas.admin import (
+    AdminBootstrapResponse,
     AdminItemModerationRow,
     AdminItemStatusUpdateRequest,
     AdminOverviewStats,
@@ -110,17 +112,254 @@ async def get_admin_overview(
     college_id = _require_college_scope(current_user)
     is_super = college_id is None
 
-    return AdminOverviewStats(
-        scope="platform" if is_super else "college",
-        users_count=_count_rows(Tables.USER_PROFILES, college_id),
-        lost_items_count=_count_rows(Tables.LOST_ITEMS, college_id),
-        found_items_count=_count_rows(Tables.FOUND_ITEMS, college_id),
-        claims_under_review_count=_count_rows(
-            Tables.CLAIMS, college_id, {"status": ClaimStatus.UNDER_REVIEW.value}
-        ),
-        returned_items_count=_count_rows(
-            Tables.FOUND_ITEMS, college_id, {"status": ItemStatus.RETURNED.value}
-        ),
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        f_users = pool.submit(_count_rows, Tables.USER_PROFILES, college_id)
+        f_lost = pool.submit(_count_rows, Tables.LOST_ITEMS, college_id)
+        f_found = pool.submit(_count_rows, Tables.FOUND_ITEMS, college_id)
+        f_review = pool.submit(
+            _count_rows, Tables.CLAIMS, college_id, {"status": ClaimStatus.UNDER_REVIEW.value}
+        )
+        f_returned = pool.submit(
+            _count_rows, Tables.FOUND_ITEMS, college_id, {"status": ItemStatus.RETURNED.value}
+        )
+        return AdminOverviewStats(
+            scope="platform" if is_super else "college",
+            users_count=f_users.result(),
+            lost_items_count=f_lost.result(),
+            found_items_count=f_found.result(),
+            claims_under_review_count=f_review.result(),
+            returned_items_count=f_returned.result(),
+        )
+
+
+@router.get("/bootstrap", response_model=AdminBootstrapResponse)
+async def get_admin_bootstrap(
+    current_user: dict = Depends(require_any_admin),
+) -> AdminBootstrapResponse:
+    """Single parallelized admin payload replacing 6 sequential/duplicate API requests."""
+    admin_client = get_supabase_admin_client()
+    college_scope = _require_college_scope(current_user)
+    is_super = college_scope is None
+
+    def _fetch_colleges():
+        q = admin_client.table(Tables.COLLEGES).select("*").order("created_at", desc=True)
+        if not is_super:
+            q = q.eq("id", college_scope)
+        return q.execute().data or []
+
+    def _fetch_users():
+        q = (
+            admin_client.table(Tables.USER_PROFILES)
+            .select(
+                "id, email, full_name, role, college_id, student_id_code, department, email_verified, is_suspended, created_at"
+            )
+            .order("created_at", desc=True)
+            .limit(200)
+        )
+        if college_scope is not None:
+            q = q.eq("college_id", college_scope)
+        return q.execute().data or []
+
+    def _fetch_found():
+        q = (
+            admin_client.table(Tables.FOUND_ITEMS)
+            .select("id, college_id, finder_id, title, category, status, is_high_value, created_at")
+            .order("created_at", desc=True)
+            .limit(100)
+        )
+        if college_scope is not None:
+            q = q.eq("college_id", college_scope)
+        return q.execute().data or []
+
+    def _fetch_lost():
+        q = (
+            admin_client.table(Tables.LOST_ITEMS)
+            .select("id, college_id, reporter_id, title, category, status, is_high_value, created_at")
+            .order("created_at", desc=True)
+            .limit(100)
+        )
+        if college_scope is not None:
+            q = q.eq("college_id", college_scope)
+        return q.execute().data or []
+
+    def _fetch_claims():
+        q = (
+            admin_client.table(Tables.CLAIMS)
+            .select("*")
+            .in_("status", [ClaimStatus.UNDER_REVIEW.value, ClaimStatus.PENDING_VERIFICATION.value])
+            .order("created_at", desc=True)
+            .limit(50)
+        )
+        if college_scope is not None:
+            q = q.eq("college_id", college_scope)
+        return q.execute().data or []
+
+    def _fetch_logs():
+        q = admin_client.table(Tables.AUDIT_LOGS).select("*").order("created_at", desc=True).limit(100)
+        if college_scope is not None:
+            q = q.eq("college_id", college_scope)
+        return q.execute().data or []
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        f_colleges = pool.submit(_fetch_colleges)
+        f_users = pool.submit(_fetch_users)
+        f_found = pool.submit(_fetch_found)
+        f_lost = pool.submit(_fetch_lost)
+        f_claims = pool.submit(_fetch_claims)
+        f_logs = pool.submit(_fetch_logs)
+        f_c_users = pool.submit(_count_rows, Tables.USER_PROFILES, college_scope)
+        f_c_lost = pool.submit(_count_rows, Tables.LOST_ITEMS, college_scope)
+        f_c_found = pool.submit(_count_rows, Tables.FOUND_ITEMS, college_scope)
+        f_c_review = pool.submit(
+            _count_rows, Tables.CLAIMS, college_scope, {"status": ClaimStatus.UNDER_REVIEW.value}
+        )
+        f_c_returned = pool.submit(
+            _count_rows, Tables.FOUND_ITEMS, college_scope, {"status": ItemStatus.RETURNED.value}
+        )
+
+        college_rows = f_colleges.result()
+        user_rows = f_users.result()
+        found_rows = f_found.result()
+        lost_rows = f_lost.result()
+        claim_rows = f_claims.result()
+        log_rows = f_logs.result()
+
+        stats = AdminOverviewStats(
+            scope="platform" if is_super else "college",
+            users_count=f_c_users.result(),
+            lost_items_count=f_c_lost.result(),
+            found_items_count=f_c_found.result(),
+            claims_under_review_count=f_c_review.result(),
+            returned_items_count=f_c_returned.result(),
+        )
+
+    college_map = {str(r["id"]): r["name"] for r in college_rows}
+    user_map = {str(r["id"]): r["full_name"] for r in user_rows}
+    found_map = {str(r["id"]): r for r in found_rows}
+
+    role_rank = {
+        UserRole.SUPER_ADMIN.value: 0,
+        UserRole.COLLEGE_ADMIN.value: 1,
+        UserRole.STUDENT.value: 2,
+    }
+    user_rows_sorted = sorted(
+        user_rows,
+        key=lambda r: (role_rank.get(r.get("role"), 9), (r.get("full_name") or "").lower()),
+    )
+
+    users = [
+        AdminUserItem(
+            id=r["id"],
+            email=r["email"],
+            full_name=r["full_name"],
+            role=r["role"],
+            college_id=r.get("college_id"),
+            college_name=college_map.get(str(r.get("college_id") or "")),
+            student_id=r.get("student_id_code"),
+            department=r.get("department"),
+            email_verified=bool(r.get("email_verified", False)),
+            is_suspended=bool(r.get("is_suspended", False)),
+            created_at=r.get("created_at"),
+        )
+        for r in user_rows_sorted
+    ]
+
+    queue = [
+        ClaimReviewItem(
+            id=r["id"],
+            college_id=r["college_id"],
+            college_name=college_map.get(str(r["college_id"])),
+            found_item_id=r["found_item_id"],
+            found_item_title=found_map.get(str(r["found_item_id"]), {}).get("title"),
+            found_item_status=found_map.get(str(r["found_item_id"]), {}).get("status"),
+            claimant_id=r["claimant_id"],
+            claimant_name=user_map.get(str(r["claimant_id"])),
+            status=r["status"],
+            statement=r.get("claimant_statement"),
+            review_notes=r.get("admin_notes"),
+            attempt_count=int(r.get("attempt_count", 0)),
+            requires_admin_review=bool(r.get("requires_admin_review", False)),
+            created_at=r["created_at"],
+        )
+        for r in claim_rows
+    ]
+
+    items: list[AdminItemModerationRow] = []
+    for r in found_rows:
+        items.append(
+            AdminItemModerationRow(
+                id=r["id"],
+                kind="found",
+                college_id=r["college_id"],
+                college_name=college_map.get(str(r["college_id"])),
+                reporter_id=r["finder_id"],
+                reporter_name=user_map.get(str(r["finder_id"])),
+                title=r["title"],
+                category=r["category"],
+                status=r["status"],
+                is_high_value=bool(r.get("is_high_value", False)),
+                created_at=r["created_at"],
+            )
+        )
+    for r in lost_rows:
+        items.append(
+            AdminItemModerationRow(
+                id=r["id"],
+                kind="lost",
+                college_id=r["college_id"],
+                college_name=college_map.get(str(r["college_id"])),
+                reporter_id=r["reporter_id"],
+                reporter_name=user_map.get(str(r["reporter_id"])),
+                title=r["title"],
+                category=r["category"],
+                status=r["status"],
+                is_high_value=bool(r.get("is_high_value", False)),
+                created_at=r["created_at"],
+            )
+        )
+    items.sort(key=lambda x: x.created_at, reverse=True)
+
+    logs = [
+        AuditLogResponse(
+            id=r["id"],
+            college_id=r.get("college_id"),
+            actor_id=r.get("actor_id"),
+            actor_name=user_map.get(str(r.get("actor_id") or "")),
+            action=r["action"],
+            entity_type=r.get("target_table") or "",
+            entity_id=r.get("target_id"),
+            details=r.get("details") or {},
+            created_at=r["created_at"],
+        )
+        for r in log_rows
+    ]
+
+    colleges = (
+        [
+            CollegeAdminResponse(
+                id=r["id"],
+                name=r["name"],
+                slug=r["slug"],
+                domain=(r.get("email_domains") or [None])[0],
+                city=r.get("city"),
+                state=None,
+                country=r.get("country") or "IN",
+                is_active=bool(r.get("is_active", True)),
+                created_at=r["created_at"],
+            )
+            for r in college_rows
+        ]
+        if is_super
+        else []
+    )
+
+    return AdminBootstrapResponse(
+        stats=stats,
+        queue=queue,
+        users=users,
+        items=items[:150],
+        logs=logs,
+        colleges=colleges,
     )
 
 
@@ -257,6 +496,10 @@ async def decide_claim(
         admin_client.table(Tables.FOUND_ITEMS).update(
             {"status": ItemStatus.CLAIM_PENDING.value}
         ).eq("id", claim["found_item_id"]).execute()
+        if claim.get("match_id"):
+            admin_client.table(Tables.MATCHES).update({"status": "confirmed"}).eq(
+                "id", claim["match_id"]
+            ).execute()
     elif (
         found_item
         and found_item.get("status") == ItemStatus.CLAIM_PENDING.value

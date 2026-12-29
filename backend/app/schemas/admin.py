@@ -111,3 +111,12 @@ class CollegeAdminResponse(BaseModel):
     country: str
     is_active: bool
     created_at: datetime
+
+
+class AdminBootstrapResponse(BaseModel):
+    stats: AdminOverviewStats
+    queue: list[ClaimReviewItem] = Field(default_factory=list)
+    users: list[AdminUserItem] = Field(default_factory=list)
+    items: list[AdminItemModerationRow] = Field(default_factory=list)
+    logs: list[AuditLogResponse] = Field(default_factory=list)
+    colleges: list[CollegeAdminResponse] = Field(default_factory=list)

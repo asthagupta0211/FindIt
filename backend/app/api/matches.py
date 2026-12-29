@@ -1,5 +1,6 @@
 """Candidate matching API routes (aligned with live Supabase DB)."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from uuid import UUID
 
@@ -15,7 +16,7 @@ from app.schemas.matches import (
     MatchStatusUpdate,
     RunMatchingResponse,
 )
-from app.services.image_service import create_signed_image_url
+from app.services.image_service import create_signed_image_urls_batch
 from app.services.matching_service import (
     run_matching_for_found_item,
     run_matching_for_lost_item,
@@ -35,9 +36,10 @@ def _to_date(val) -> date | None:
     return None
 
 
-def _to_lost_summary(item: dict | None) -> MatchItemSummary | None:
+def _to_lost_summary(item: dict | None, signed_urls: dict[str, str]) -> MatchItemSummary | None:
     if not item:
         return None
+    img_path = item.get("reference_image_path")
     return MatchItemSummary(
         id=item["id"],
         title=item["title"],
@@ -47,13 +49,14 @@ def _to_lost_summary(item: dict | None) -> MatchItemSummary | None:
         location=item.get("last_known_location") or "",
         item_date=_to_date(item.get("lost_at")),
         status=item.get("status") or "open",
-        image_url=create_signed_image_url(item.get("reference_image_path")),
+        image_url=signed_urls.get(img_path) if img_path else None,
     )
 
 
-def _to_found_summary(item: dict | None) -> MatchItemSummary | None:
+def _to_found_summary(item: dict | None, signed_urls: dict[str, str]) -> MatchItemSummary | None:
     if not item:
         return None
+    img_path = item.get("image_path")
     return MatchItemSummary(
         id=item["id"],
         title=item["title"],
@@ -63,7 +66,7 @@ def _to_found_summary(item: dict | None) -> MatchItemSummary | None:
         location=item.get("campus_location") or "",
         item_date=_to_date(item.get("found_at")),
         status=item.get("status") or "open",
-        image_url=create_signed_image_url(item.get("image_path")),
+        image_url=signed_urls.get(img_path) if img_path else None,
     )
 
 
@@ -74,19 +77,30 @@ def _hydrate_matches(rows: list[dict]) -> list[MatchCandidateResponse]:
     lost_ids = list({str(r["lost_item_id"]) for r in rows})
     found_ids = list({str(r["found_item_id"]) for r in rows})
 
-    lost_resp = (
-        admin_client.table(Tables.LOST_ITEMS).select("*").in_("id", lost_ids).execute()
-        if lost_ids
-        else None
-    )
-    found_resp = (
-        admin_client.table(Tables.FOUND_ITEMS).select("*").in_("id", found_ids).execute()
-        if found_ids
-        else None
-    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_lost = (
+            pool.submit(
+                lambda: admin_client.table(Tables.LOST_ITEMS).select("*").in_("id", lost_ids).execute().data or []
+            )
+            if lost_ids
+            else None
+        )
+        f_found = (
+            pool.submit(
+                lambda: admin_client.table(Tables.FOUND_ITEMS).select("*").in_("id", found_ids).execute().data or []
+            )
+            if found_ids
+            else None
+        )
+        lost_rows = f_lost.result() if f_lost else []
+        found_rows = f_found.result() if f_found else []
 
-    lost_map = {str(x["id"]): x for x in (lost_resp.data if lost_resp else [])}
-    found_map = {str(x["id"]): x for x in (found_resp.data if found_resp else [])}
+    lost_map = {str(x["id"]): x for x in lost_rows}
+    found_map = {str(x["id"]): x for x in found_rows}
+    signed_urls = create_signed_image_urls_batch(
+        [x.get("reference_image_path") for x in lost_rows]
+        + [x.get("image_path") for x in found_rows]
+    )
 
     hydrated: list[MatchCandidateResponse] = []
     for r in rows:
@@ -114,8 +128,8 @@ def _hydrate_matches(rows: list[dict]) -> list[MatchCandidateResponse]:
                 overall_score=float(r.get("overall_score", 0)),
                 explanation=expl_list,
                 status=r.get("status", "suggested"),
-                lost_item=_to_lost_summary(lost_map.get(str(r["lost_item_id"]))),
-                found_item=_to_found_summary(found_map.get(str(r["found_item_id"]))),
+                lost_item=_to_lost_summary(lost_map.get(str(r["lost_item_id"])), signed_urls),
+                found_item=_to_found_summary(found_map.get(str(r["found_item_id"])), signed_urls),
                 created_at=r.get("created_at"),
             )
         )
@@ -198,38 +212,50 @@ async def list_my_matches(
     college_id = str(current_user.get("college_id") or "")
     admin_client = get_supabase_admin_client()
 
-    my_lost = (
-        admin_client.table(Tables.LOST_ITEMS).select("id").eq("reporter_id", user_id).execute()
-    )
-    my_found = (
-        admin_client.table(Tables.FOUND_ITEMS).select("id").eq("finder_id", user_id).execute()
-    )
-    lost_ids = [str(x["id"]) for x in (my_lost.data or [])]
-    found_ids = [str(x["id"]) for x in (my_found.data or [])]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_lost = pool.submit(
+            lambda: admin_client.table(Tables.LOST_ITEMS).select("id").eq("reporter_id", user_id).execute().data or []
+        )
+        f_found = pool.submit(
+            lambda: admin_client.table(Tables.FOUND_ITEMS).select("id").eq("finder_id", user_id).execute().data or []
+        )
+        lost_ids = [str(x["id"]) for x in f_lost.result()]
+        found_ids = [str(x["id"]) for x in f_found.result()]
 
     match_map: dict[str, dict] = {}
-    if lost_ids:
-        r1 = (
-            admin_client.table(Tables.MATCHES)
-            .select("*")
-            .eq("college_id", college_id)
-            .in_("lost_item_id", lost_ids)
-            .neq("status", "dismissed")
-            .execute()
-        )
-        for row in r1.data or []:
-            match_map[str(row["id"])] = row
-    if found_ids:
-        r2 = (
-            admin_client.table(Tables.MATCHES)
-            .select("*")
-            .eq("college_id", college_id)
-            .in_("found_item_id", found_ids)
-            .neq("status", "dismissed")
-            .execute()
-        )
-        for row in r2.data or []:
-            match_map[str(row["id"])] = row
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = []
+        if lost_ids:
+            futures.append(
+                pool.submit(
+                    lambda: admin_client.table(Tables.MATCHES)
+                    .select("*")
+                    .eq("college_id", college_id)
+                    .in_("lost_item_id", lost_ids)
+                    .neq("status", "dismissed")
+                    .neq("status", "rejected")
+                    .execute()
+                    .data
+                    or []
+                )
+            )
+        if found_ids:
+            futures.append(
+                pool.submit(
+                    lambda: admin_client.table(Tables.MATCHES)
+                    .select("*")
+                    .eq("college_id", college_id)
+                    .in_("found_item_id", found_ids)
+                    .neq("status", "dismissed")
+                    .neq("status", "rejected")
+                    .execute()
+                    .data
+                    or []
+                )
+            )
+        for fut in futures:
+            for row in fut.result():
+                match_map[str(row["id"])] = row
 
     sorted_rows = sorted(
         match_map.values(), key=lambda x: float(x.get("overall_score", 0)), reverse=True

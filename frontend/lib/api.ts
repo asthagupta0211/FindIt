@@ -293,6 +293,15 @@ export interface CollegeAdminRecord {
   created_at: string;
 }
 
+export interface AdminBootstrapResponse {
+  stats: AdminOverviewStats;
+  queue: ClaimReviewItem[];
+  users: AdminUserItem[];
+  items: AdminItemModerationRow[];
+  logs: AuditLogItem[];
+  colleges: CollegeAdminRecord[];
+}
+
 export const ITEM_CATEGORIES = [
   "electronics",
   "wallet",
@@ -412,6 +421,19 @@ export function setCachedData<T>(key: string, value: T): void {
   }
 }
 
+export function invalidateCachedData(keys: string[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    for (const key of keys) {
+      window.sessionStorage.removeItem(`findit_cache:${key}`);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+const _IN_FLIGHT_GET = new Map<string, Promise<unknown>>();
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit = {}
@@ -421,6 +443,12 @@ export async function apiFetch<T>(
       ? window.localStorage.getItem("findit_access_token")
       : null;
 
+  const method = (options.method ?? "GET").toUpperCase();
+  const dedupeKey = method === "GET" ? `${path}::${token ? token.slice(-12) : "anon"}` : null;
+  if (dedupeKey && _IN_FLIGHT_GET.has(dedupeKey)) {
+    return _IN_FLIGHT_GET.get(dedupeKey) as Promise<T>;
+  }
+
   const headers = new Headers(options.headers);
   if (!headers.has("Content-Type") && options.body) {
     headers.set("Content-Type", "application/json");
@@ -429,24 +457,35 @@ export async function apiFetch<T>(
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers,
-  });
+  const requestPromise = (async (): Promise<T> => {
+    const res = await fetch(`${API_BASE_URL}${path}`, {
+      ...options,
+      headers,
+    });
 
-  if (!res.ok) {
-    let message = `Request failed (${res.status})`;
-    let code = "api_error";
-    try {
-      const data = await res.json();
-      if (data?.error?.message) message = data.error.message;
-      if (data?.error?.code) code = data.error.code;
-      else if (typeof data?.detail === "string") message = data.detail;
-    } catch {
-      // keep default message
+    if (!res.ok) {
+      let message = `Request failed (${res.status})`;
+      let code = "api_error";
+      try {
+        const data = await res.json();
+        if (data?.error?.message) message = data.error.message;
+        if (data?.error?.code) code = data.error.code;
+        else if (typeof data?.detail === "string") message = data.detail;
+      } catch {
+        // keep default message
+      }
+      throw new ApiError(message, res.status, code);
     }
-    throw new ApiError(message, res.status, code);
+
+    return res.json() as Promise<T>;
+  })();
+
+  if (dedupeKey) {
+    _IN_FLIGHT_GET.set(dedupeKey, requestPromise);
+    requestPromise.finally(() => {
+      _IN_FLIGHT_GET.delete(dedupeKey);
+    });
   }
 
-  return res.json() as Promise<T>;
+  return requestPromise;
 }

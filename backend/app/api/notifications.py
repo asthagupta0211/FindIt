@@ -1,5 +1,6 @@
 """Notifications and gated in-app messaging API routes (aligned with live Supabase DB)."""
 
+from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, status
@@ -123,22 +124,29 @@ async def list_conversations(
     admin_client = get_supabase_admin_client()
     uid = str(current_user["id"])
 
-    my_claims = (
-        admin_client.table(Tables.CLAIMS)
-        .select("id, found_item_id, claimant_id, status")
-        .eq("claimant_id", uid)
-        .in_("status", _MESSAGING_OPEN_STATUSES)
-        .execute()
-    )
-    my_found = (
-        admin_client.table(Tables.FOUND_ITEMS)
-        .select("id, title, status, finder_id")
-        .eq("finder_id", uid)
-        .execute()
-    )
-    found_map = {str(f["id"]): f for f in (my_found.data or [])}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_claims = pool.submit(
+            lambda: admin_client.table(Tables.CLAIMS)
+            .select("id, found_item_id, claimant_id, status")
+            .eq("claimant_id", uid)
+            .in_("status", _MESSAGING_OPEN_STATUSES)
+            .execute()
+            .data
+            or []
+        )
+        f_found = pool.submit(
+            lambda: admin_client.table(Tables.FOUND_ITEMS)
+            .select("id, title, status, finder_id")
+            .eq("finder_id", uid)
+            .execute()
+            .data
+            or []
+        )
+        my_claims_data = f_claims.result()
+        my_found_data = f_found.result()
 
-    conv_claims: dict[str, dict] = {str(c["id"]): c for c in (my_claims.data or [])}
+    found_map = {str(f["id"]): f for f in my_found_data}
+    conv_claims: dict[str, dict] = {str(c["id"]): c for c in my_claims_data}
     if found_map:
         incoming = (
             admin_client.table(Tables.CLAIMS)

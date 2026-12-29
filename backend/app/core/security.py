@@ -43,7 +43,7 @@ def verify_answer_hash(candidate: str, expected_hash: str, salt: str) -> bool:
 
 
 _AUTH_CACHE: dict[str, tuple[float, dict]] = {}
-_AUTH_CACHE_TTL_SECONDS = 30.0
+_AUTH_CACHE_TTL_SECONDS = 120.0
 
 
 def invalidate_user_auth_cache(user_id: str | None = None) -> None:

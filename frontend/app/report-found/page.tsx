@@ -10,6 +10,7 @@ import {
   analyzeItemImage,
   apiFetch,
   ApiError,
+  invalidateCachedData,
   ITEM_CATEGORIES,
   type ExtractedItemAttributes,
   type FoundItem,
@@ -80,12 +81,13 @@ export default function ReportFoundPage() {
     name: "verification_questions",
   });
 
-  async function handleAnalyzeWithGemma() {
-    if (!selectedFile) return;
+  async function handleAnalyzeWithGemma(fileOverride?: File) {
+    const targetFile = fileOverride ?? selectedFile;
+    if (!targetFile) return;
     setAiError(null);
     setAnalyzing(true);
     try {
-      const extracted = await analyzeItemImage(selectedFile);
+      const extracted = await analyzeItemImage(targetFile);
       setAiAttributes(extracted);
       if (extracted.title_suggestion) setValue("title", extracted.title_suggestion);
       if (extracted.category && extracted.category !== "unknown") setValue("category", extracted.category);
@@ -120,6 +122,7 @@ export default function ReportFoundPage() {
         }),
       });
       setCreatedItem(created);
+      invalidateCachedData(["my_items", "my_matches", "admin_bootstrap"]);
       reset();
       setImagePath(null);
       setSelectedFile(null);
@@ -198,7 +201,11 @@ export default function ReportFoundPage() {
           onFileSelected={(file) => {
             setSelectedFile(file);
             setAiError(null);
-            if (!file) setAiAttributes(null);
+            if (!file) {
+              setAiAttributes(null);
+            } else {
+              void handleAnalyzeWithGemma(file);
+            }
           }}
         />
 
@@ -218,7 +225,7 @@ export default function ReportFoundPage() {
               <button
                 type="button"
                 disabled={analyzing}
-                onClick={handleAnalyzeWithGemma}
+                onClick={() => handleAnalyzeWithGemma()}
                 className="btn-gradient inline-flex shrink-0 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold"
               >
                 {analyzing ? (

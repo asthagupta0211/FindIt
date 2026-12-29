@@ -1,10 +1,11 @@
 """Lost & found item reporting and private image upload routes (aligned with live Supabase DB)."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, UploadFile, status
 
 from app.core.exceptions import AppError, ForbiddenError
 from app.core.logging import get_logger
@@ -23,9 +24,15 @@ from app.schemas.items import (
 from app.services.gemma_service import analyze_item_image_with_gemma
 from app.services.image_service import (
     create_signed_image_url,
+    create_signed_image_urls_batch,
     upload_item_image,
     validate_image_upload,
 )
+from app.services.matching_service import (
+    run_matching_for_found_item,
+    run_matching_for_lost_item,
+)
+from app.services.notification_service import create_notification
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/items", tags=["Items"])
@@ -65,8 +72,72 @@ def _date_to_iso_ts(d: date | None) -> str | None:
     return datetime(d.year, d.month, d.day, tzinfo=timezone.utc).isoformat()
 
 
-def _map_found_item(row: dict) -> FoundItemResponse:
+def _auto_match_and_notify_found(found_item: dict) -> None:
+    """Background task: auto-run matching for a new found item and notify likely owners."""
+    try:
+        _eval, saved = run_matching_for_found_item(found_item)
+        high_conf = [m for m in saved if float(m.get("overall_score", 0)) >= 0.45]
+        if not high_conf:
+            return
+        admin_client = get_supabase_admin_client()
+        lost_ids = list({str(m["lost_item_id"]) for m in high_conf})
+        lost_resp = (
+            admin_client.table(Tables.LOST_ITEMS)
+            .select("id, reporter_id, title")
+            .in_("id", lost_ids)
+            .execute()
+        )
+        lost_map = {str(x["id"]): x for x in (lost_resp.data or [])}
+        for match in high_conf[:10]:
+            lost_item = lost_map.get(str(match["lost_item_id"]))
+            if not lost_item or str(lost_item["reporter_id"]) == str(found_item["finder_id"]):
+                continue
+            pct = round(float(match["overall_score"]) * 100)
+            create_notification(
+                user_id=str(lost_item["reporter_id"]),
+                college_id=str(found_item["college_id"]),
+                notification_type="potential_match",
+                title=f"Potential match ({pct}%) for your lost item",
+                body=f"A newly reported found item '{found_item['title']}' may match your lost '{lost_item['title']}'. Verify ownership to claim.",
+                metadata={
+                    "match_id": str(match.get("id") or ""),
+                    "found_item_id": str(found_item["id"]),
+                    "lost_item_id": str(lost_item["id"]),
+                },
+            )
+    except Exception as exc:
+        logger.warning("Auto-matching after found item failed: %s", exc)
+
+
+def _auto_match_and_notify_lost(lost_item: dict) -> None:
+    """Background task: auto-run matching for a new lost item and notify the reporter."""
+    try:
+        _eval, saved = run_matching_for_lost_item(lost_item)
+        high_conf = [m for m in saved if float(m.get("overall_score", 0)) >= 0.45]
+        if not high_conf:
+            return
+        top = high_conf[0]
+        pct = round(float(top["overall_score"]) * 100)
+        create_notification(
+            user_id=str(lost_item["reporter_id"]),
+            college_id=str(lost_item["college_id"]),
+            notification_type="potential_match",
+            title=f"Found {len(high_conf)} potential match(es) for '{lost_item['title']}'",
+            body=f"Top candidate is a {pct}% similarity match. Open Matches to review and submit a claim.",
+            metadata={"lost_item_id": str(lost_item["id"])},
+        )
+    except Exception as exc:
+        logger.warning("Auto-matching after lost item failed: %s", exc)
+
+
+def _map_found_item(row: dict, signed_urls: dict[str, str] | None = None) -> FoundItemResponse:
     found_date = _to_date(row.get("found_at")) or _to_date(row.get("created_at")) or date.today()
+    img_path = row.get("image_path")
+    img_url = (
+        signed_urls.get(img_path)
+        if (signed_urls is not None and img_path)
+        else create_signed_image_url(img_path)
+    )
     return FoundItemResponse(
         id=row["id"],
         college_id=row["college_id"],
@@ -82,8 +153,8 @@ def _map_found_item(row: dict) -> FoundItemResponse:
         found_date=found_date,
         found_time_approx=None,
         contact_preference=row.get("contact_preference") or "in_app_only",
-        image_path=row.get("image_path"),
-        image_url=create_signed_image_url(row.get("image_path")),
+        image_path=img_path,
+        image_url=img_url,
         status=row.get("status") or "open",
         estimated_value_tier="high" if row.get("is_high_value") else "standard",
         ai_analyzed=bool(row.get("ai_analysis_completed", False)),
@@ -92,7 +163,13 @@ def _map_found_item(row: dict) -> FoundItemResponse:
     )
 
 
-def _map_lost_item(row: dict) -> LostItemResponse:
+def _map_lost_item(row: dict, signed_urls: dict[str, str] | None = None) -> LostItemResponse:
+    img_path = row.get("reference_image_path")
+    img_url = (
+        signed_urls.get(img_path)
+        if (signed_urls is not None and img_path)
+        else create_signed_image_url(img_path)
+    )
     return LostItemResponse(
         id=row["id"],
         college_id=row["college_id"],
@@ -106,8 +183,8 @@ def _map_lost_item(row: dict) -> LostItemResponse:
         last_known_location=row.get("last_known_location") or "",
         lost_date=_to_date(row.get("lost_at")),
         lost_time_approx=None,
-        image_path=row.get("reference_image_path"),
-        image_url=create_signed_image_url(row.get("reference_image_path")),
+        image_path=img_path,
+        image_url=img_url,
         status=row.get("status") or "open",
         estimated_value_tier="high" if row.get("is_high_value") else "standard",
         ai_analyzed=False,
@@ -200,6 +277,7 @@ async def analyze_item_photo(
 )
 async def report_found_item(
     payload: FoundItemCreate,
+    background_tasks: BackgroundTasks,
     current_user: dict = Depends(get_current_user),
 ) -> FoundItemResponse:
     college_id = _require_college_id(current_user)
@@ -276,6 +354,7 @@ async def report_found_item(
             }
         ).execute()
 
+    background_tasks.add_task(_auto_match_and_notify_found, created)
     return _map_found_item(created)
 
 
@@ -297,7 +376,9 @@ async def list_found_items(
         query = query.eq("status", item_status.strip().lower())
 
     resp = query.limit(limit).execute()
-    return [_map_found_item(row) for row in (resp.data or [])]
+    rows = resp.data or []
+    signed_urls = create_signed_image_urls_batch([r.get("image_path") for r in rows])
+    return [_map_found_item(row, signed_urls) for row in rows]
 
 
 @router.get("/found/{item_id}", response_model=FoundItemResponse)
@@ -331,6 +412,7 @@ async def get_found_item(
 )
 async def report_lost_item(
     payload: LostItemCreate,
+    background_tasks: BackgroundTasks,
     current_user: dict = Depends(get_current_user),
 ) -> LostItemResponse:
     college_id = _require_college_id(current_user)
@@ -376,6 +458,7 @@ async def report_lost_item(
     created = resp.data[0]
     if payload.ai_features is not None:
         _persist_ai_features(college_id, "lost", str(created["id"]), payload.ai_features)
+    background_tasks.add_task(_auto_match_and_notify_lost, created)
     return _map_lost_item(created)
 
 
@@ -397,7 +480,9 @@ async def list_lost_items(
         query = query.eq("status", item_status.strip().lower())
 
     resp = query.limit(limit).execute()
-    return [_map_lost_item(row) for row in (resp.data or [])]
+    rows = resp.data or []
+    signed_urls = create_signed_image_urls_batch([r.get("reference_image_path") for r in rows])
+    return [_map_lost_item(row, signed_urls) for row in rows]
 
 
 @router.get("/mine", response_model=MyItemsResponse)
@@ -407,23 +492,41 @@ async def list_my_items(
     user_id = str(current_user["id"])
     admin_client = get_supabase_admin_client()
 
-    found_resp = (
-        admin_client.table(Tables.FOUND_ITEMS)
-        .select("*")
-        .eq("finder_id", user_id)
-        .order("created_at", desc=True)
-        .limit(50)
-        .execute()
-    )
-    lost_resp = (
-        admin_client.table(Tables.LOST_ITEMS)
-        .select("*")
-        .eq("reporter_id", user_id)
-        .order("created_at", desc=True)
-        .limit(50)
-        .execute()
+    def _fetch_found():
+        return (
+            admin_client.table(Tables.FOUND_ITEMS)
+            .select("*")
+            .eq("finder_id", user_id)
+            .order("created_at", desc=True)
+            .limit(50)
+            .execute()
+            .data
+            or []
+        )
+
+    def _fetch_lost():
+        return (
+            admin_client.table(Tables.LOST_ITEMS)
+            .select("*")
+            .eq("reporter_id", user_id)
+            .order("created_at", desc=True)
+            .limit(50)
+            .execute()
+            .data
+            or []
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_found = pool.submit(_fetch_found)
+        f_lost = pool.submit(_fetch_lost)
+        found_rows = f_found.result()
+        lost_rows = f_lost.result()
+
+    signed_urls = create_signed_image_urls_batch(
+        [r.get("image_path") for r in found_rows]
+        + [r.get("reference_image_path") for r in lost_rows]
     )
     return MyItemsResponse(
-        found_items=[_map_found_item(r) for r in (found_resp.data or [])],
-        lost_items=[_map_lost_item(r) for r in (lost_resp.data or [])],
+        found_items=[_map_found_item(r, signed_urls) for r in found_rows],
+        lost_items=[_map_lost_item(r, signed_urls) for r in lost_rows],
     )

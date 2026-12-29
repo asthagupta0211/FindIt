@@ -113,24 +113,52 @@ def create_signed_image_url(image_path: str | None) -> str | None:
     """Generate a short-lived signed URL for a private storage object (with TTL cache)."""
     if not image_path:
         return None
+    return create_signed_image_urls_batch([image_path]).get(image_path)
+
+
+def create_signed_image_urls_batch(image_paths: list[str | None]) -> dict[str, str]:
+    """Batch-generate signed URLs in a single Supabase Storage request with TTL caching."""
+    unique_paths = list({p for p in image_paths if p})
+    if not unique_paths:
+        return {}
+
     now = time.monotonic()
-    cached = _SIGNED_URL_CACHE.get(image_path)
-    if cached and cached[0] > now:
-        return cached[1]
+    result: dict[str, str] = {}
+    missing: list[str] = []
+    for path in unique_paths:
+        cached = _SIGNED_URL_CACHE.get(path)
+        if cached and cached[0] > now:
+            result[path] = cached[1]
+        else:
+            missing.append(path)
+
+    if not missing:
+        return result
 
     settings = get_settings()
+    ttl = max(60, min(2400, settings.signed_url_expiry_seconds - 120))
     try:
         admin_client = get_supabase_admin_client()
-        resp = admin_client.storage.from_(settings.supabase_storage_bucket).create_signed_url(
-            image_path, settings.signed_url_expiry_seconds
-        )
-        url = None
-        if isinstance(resp, dict):
-            url = resp.get("signedURL") or resp.get("signedUrl")
-        if url:
-            ttl = max(60, min(2400, settings.signed_url_expiry_seconds - 120))
-            _SIGNED_URL_CACHE[image_path] = (now + ttl, url)
-        return url
+        bucket = admin_client.storage.from_(settings.supabase_storage_bucket)
+        if len(missing) == 1:
+            resp = bucket.create_signed_url(missing[0], settings.signed_url_expiry_seconds)
+            if isinstance(resp, dict):
+                url = resp.get("signedURL") or resp.get("signedUrl")
+                if url:
+                    _SIGNED_URL_CACHE[missing[0]] = (now + ttl, url)
+                    result[missing[0]] = url
+        else:
+            resp = bucket.create_signed_urls(missing, settings.signed_url_expiry_seconds)
+            if isinstance(resp, list):
+                for entry in resp:
+                    if not isinstance(entry, dict):
+                        continue
+                    path = entry.get("path")
+                    url = entry.get("signedURL") or entry.get("signedUrl")
+                    if path and url:
+                        _SIGNED_URL_CACHE[path] = (now + ttl, url)
+                        result[path] = url
     except Exception as exc:
-        logger.warning("Could not create signed URL for %s: %s", image_path, exc)
-        return None
+        logger.warning("Could not batch-create signed URLs (%d paths): %s", len(missing), exc)
+
+    return result

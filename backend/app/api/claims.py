@@ -287,6 +287,28 @@ async def verify_claim(
         body=result.message,
         metadata={"claim_id": str(claim_id), "status": result.claim_status},
     )
+    if result.claim_status == ClaimStatus.UNDER_REVIEW.value:
+        college_id = str(claim["college_id"])
+        admins_resp = (
+            admin_client.table(Tables.USER_PROFILES)
+            .select("id")
+            .eq("is_suspended", False)
+            .or_(f"role.eq.super_admin,and(role.eq.college_admin,college_id.eq.{college_id})")
+            .execute()
+        )
+        for admin_row in admins_resp.data or []:
+            create_notification(
+                user_id=str(admin_row["id"]),
+                college_id=college_id,
+                notification_type="admin_notice",
+                title="Claim escalated for admin review",
+                body=(
+                    "A claimant passed verification on a flagged item."
+                    if result.passed
+                    else "A claim reached maximum verification attempts and requires admin review."
+                ),
+                metadata={"claim_id": str(claim_id), "found_item_id": str(claim["found_item_id"])},
+            )
     return result
 
 
@@ -298,7 +320,7 @@ async def mark_item_returned(
     admin_client = get_supabase_admin_client()
     claim_resp = (
         admin_client.table(Tables.CLAIMS)
-        .select("id, college_id, found_item_id, claimant_id, status")
+        .select("id, college_id, found_item_id, match_id, claimant_id, status")
         .eq("id", str(claim_id))
         .maybe_single()
         .execute()
@@ -339,6 +361,23 @@ async def mark_item_returned(
             "completed_at": datetime.now(timezone.utc).isoformat(),
         }
     ).eq("id", str(claim_id)).execute()
+
+    try:
+        if claim.get("match_id"):
+            admin_client.table(Tables.MATCHES).update({"status": "confirmed"}).eq(
+                "id", claim["match_id"]
+            ).execute()
+        other_q = (
+            admin_client.table(Tables.MATCHES)
+            .update({"status": "rejected"})
+            .eq("found_item_id", claim["found_item_id"])
+            .in_("status", ["suggested", "claimed"])
+        )
+        if claim.get("match_id"):
+            other_q = other_q.neq("id", claim["match_id"])
+        other_q.execute()
+    except Exception:
+        pass
 
     try:
         admin_client.table(Tables.AUDIT_LOGS).insert(

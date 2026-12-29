@@ -9,6 +9,7 @@ import {
   Loader2,
   Package,
   RefreshCw,
+  Search,
   Shield,
   Users,
   XCircle,
@@ -16,6 +17,9 @@ import {
 import {
   apiFetch,
   ApiError,
+  getCachedData,
+  setCachedData,
+  type AdminBootstrapResponse,
   type AdminItemModerationRow,
   type AdminOverviewStats,
   type AdminUserItem,
@@ -62,40 +66,47 @@ export default function AdminPage() {
 
   const [collegeName, setCollegeName] = useState("");
   const [collegeSlug, setCollegeSlug] = useState("");
+  const [slugEdited, setSlugEdited] = useState(false);
   const [collegeDomain, setCollegeDomain] = useState("");
   const [collegeCity, setCollegeCity] = useState("");
   const [creatingCollege, setCreatingCollege] = useState(false);
+  const [userSearch, setUserSearch] = useState("");
+  const [itemSearch, setItemSearch] = useState("");
 
-  const loadAdminData = useCallback(async () => {
-    setLoading(true);
+  const applyBootstrap = useCallback((data: AdminBootstrapResponse) => {
+    setStats(data.stats);
+    setQueue(data.queue);
+    setUsers(data.users);
+    setItems(data.items);
+    setLogs(data.logs);
+    if (isSuperAdmin) setColleges(data.colleges);
+  }, [isSuperAdmin]);
+
+  const loadAdminData = useCallback(async (forceSpinner = false) => {
+    const cached = getCachedData<AdminBootstrapResponse>("admin_bootstrap");
+    if (cached && !forceSpinner) {
+      applyBootstrap(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const [statsResp, queueResp, usersResp, itemsResp, logsResp] = await Promise.all([
-        apiFetch<AdminOverviewStats>("/admin/overview"),
-        apiFetch<ClaimReviewItem[]>("/admin/claims/review-queue"),
-        apiFetch<AdminUserItem[]>("/admin/users"),
-        apiFetch<AdminItemModerationRow[]>("/admin/items"),
-        apiFetch<AuditLogItem[]>("/admin/audit-logs"),
-      ]);
-      setStats(statsResp);
-      setQueue(queueResp);
-      setUsers(usersResp);
-      setItems(itemsResp);
-      setLogs(logsResp);
-      if (isSuperAdmin) {
-        const collegesResp = await apiFetch<CollegeAdminRecord[]>("/admin/colleges");
-        setColleges(collegesResp);
-      }
+      const data = await apiFetch<AdminBootstrapResponse>("/admin/bootstrap");
+      applyBootstrap(data);
+      setCachedData("admin_bootstrap", data);
     } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Could not load admin dashboard. Check backend permissions."
-      );
+      if (!cached) {
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : "Could not load admin dashboard. Check backend permissions."
+        );
+      }
     } finally {
       setLoading(false);
     }
-  }, [isSuperAdmin]);
+  }, [applyBootstrap]);
 
   useEffect(() => {
     if (isAdmin) loadAdminData();
@@ -130,7 +141,8 @@ export default function AdminPage() {
 
   async function handleRoleChange(
     targetUser: AdminUserItem,
-    nextRole: "student" | "college_admin" | "super_admin"
+    nextRole: "student" | "college_admin" | "super_admin",
+    nextCollegeId?: string | null
   ) {
     setError(null);
     setNotice(null);
@@ -140,10 +152,10 @@ export default function AdminPage() {
         method: "PATCH",
         body: JSON.stringify({
           role: nextRole,
-          college_id: targetUser.college_id ?? null,
+          college_id: nextCollegeId !== undefined ? nextCollegeId : (targetUser.college_id ?? null),
         }),
       });
-      setNotice(`Updated role for ${targetUser.full_name} to ${ROLE_LABELS[nextRole]}.`);
+      setNotice(`Updated permissions for ${targetUser.full_name}.`);
       await loadAdminData();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not update user role.");
@@ -208,6 +220,7 @@ export default function AdminPage() {
       });
       setCollegeName("");
       setCollegeSlug("");
+      setSlugEdited(false);
       setCollegeDomain("");
       setCollegeCity("");
       setNotice("New college registered.");
@@ -270,7 +283,7 @@ export default function AdminPage() {
         </div>
         <button
           type="button"
-          onClick={loadAdminData}
+          onClick={() => loadAdminData(true)}
           disabled={loading}
           className="btn-outline-glass inline-flex items-center gap-1.5 self-start rounded-lg px-3.5 py-2 text-xs font-medium sm:self-auto"
         >
@@ -409,14 +422,28 @@ export default function AdminPage() {
 
           {tab === "users" && (
             <div className="glass-card rounded-2xl p-6">
-              <h2 className="text-base font-semibold text-white">
-                Users &amp; Permissions ({users.length})
-              </h2>
-              <p className="mt-1 text-xs text-zinc-400">
-                {isSuperAdmin
-                  ? "Hierarchy: Developer Super Admin → College Admin → Student. You can assign roles and suspend or reactivate accounts."
-                  : "Hierarchy: Developer Super Admin → College Admin → Student. You can suspend or reactivate student accounts in your college."}
-              </p>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-base font-semibold text-white">
+                    Users &amp; Permissions ({users.length})
+                  </h2>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    {isSuperAdmin
+                      ? "Hierarchy: Developer Super Admin → College Admin → Student. You can assign roles and suspend or reactivate accounts."
+                      : "Hierarchy: Developer Super Admin → College Admin → Student. You can suspend or reactivate student accounts in your college."}
+                  </p>
+                </div>
+                <div className="relative w-full sm:w-64">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                  <input
+                    type="search"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Filter users by name/email…"
+                    className="form-input py-1.5 pl-8 pr-3 text-xs"
+                  />
+                </div>
+              </div>
               <div className="mt-4 overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-white/10 text-zinc-500">
@@ -429,7 +456,17 @@ export default function AdminPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5 text-zinc-300">
-                    {users.map((u) => {
+                    {users
+                      .filter((u) => {
+                        const q = userSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          u.full_name.toLowerCase().includes(q) ||
+                          u.email.toLowerCase().includes(q) ||
+                          (u.college_name ?? "").toLowerCase().includes(q)
+                        );
+                      })
+                      .map((u) => {
                       const isSelf = u.id === user?.id;
                       const canToggleSuspend =
                         !isSelf && (isSuperAdmin || u.role === "student");
@@ -440,7 +477,25 @@ export default function AdminPage() {
                             <p className="text-[11px] text-zinc-500">{u.email}</p>
                           </td>
                           <td className="py-3 pr-4 text-zinc-400">
-                            {u.college_name ?? "Unassigned"}
+                            {isSuperAdmin && colleges.length > 1 ? (
+                              <select
+                                aria-label={`College for ${u.full_name}`}
+                                disabled={busyId === u.id}
+                                value={u.college_id ?? ""}
+                                onChange={(e) =>
+                                  handleRoleChange(u, u.role, e.target.value || null)
+                                }
+                                className="form-input py-1 pl-2 pr-6 text-xs"
+                              >
+                                {colleges.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.name}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              u.college_name ?? "Unassigned"
+                            )}
                           </td>
                           <td className="py-3 pr-4">
                             {isSuperAdmin && !isSelf ? (
@@ -504,9 +559,21 @@ export default function AdminPage() {
 
           {tab === "items" && (
             <div className="glass-card rounded-2xl p-6">
-              <h2 className="text-base font-semibold text-white">
-                Listings moderation ({items.length})
-              </h2>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <h2 className="text-base font-semibold text-white">
+                  Listings moderation ({items.length})
+                </h2>
+                <div className="relative w-full sm:w-64">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                  <input
+                    type="search"
+                    value={itemSearch}
+                    onChange={(e) => setItemSearch(e.target.value)}
+                    placeholder="Filter listings by title/reporter…"
+                    className="form-input py-1.5 pl-8 pr-3 text-xs"
+                  />
+                </div>
+              </div>
               {items.length === 0 ? (
                 <p className="mt-3 text-sm text-zinc-500">No items found in scope.</p>
               ) : (
@@ -522,7 +589,17 @@ export default function AdminPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/5 text-zinc-300">
-                      {items.map((item) => (
+                      {items
+                        .filter((item) => {
+                          const q = itemSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            item.title.toLowerCase().includes(q) ||
+                            item.category.toLowerCase().includes(q) ||
+                            (item.reporter_name ?? "").toLowerCase().includes(q)
+                          );
+                        })
+                        .map((item) => (
                         <tr key={`${item.kind}-${item.id}`}>
                           <td className="py-3 pr-4">
                             <p className="font-semibold text-white">{item.title}</p>
@@ -573,8 +650,35 @@ export default function AdminPage() {
                 onSubmit={handleCreateCollege}
                 className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5"
               >
-                <input required value={collegeName} onChange={(e) => setCollegeName(e.target.value)} placeholder="College name" className="form-input px-3 py-2 text-sm" />
-                <input required value={collegeSlug} onChange={(e) => setCollegeSlug(e.target.value)} placeholder="slug (e.g. rvce)" className="form-input px-3 py-2 text-sm" />
+                <input
+                  required
+                  value={collegeName}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCollegeName(val);
+                    if (!slugEdited) {
+                      setCollegeSlug(
+                        val
+                          .toLowerCase()
+                          .replace(/[^a-z0-9]+/g, "-")
+                          .replace(/^-+|-+$/g, "")
+                          .slice(0, 80)
+                      );
+                    }
+                  }}
+                  placeholder="College name"
+                  className="form-input px-3 py-2 text-sm"
+                />
+                <input
+                  required
+                  value={collegeSlug}
+                  onChange={(e) => {
+                    setSlugEdited(true);
+                    setCollegeSlug(e.target.value);
+                  }}
+                  placeholder="slug (auto-generated)"
+                  className="form-input px-3 py-2 text-sm"
+                />
                 <input value={collegeDomain} onChange={(e) => setCollegeDomain(e.target.value)} placeholder="domain (optional)" className="form-input px-3 py-2 text-sm" />
                 <input value={collegeCity} onChange={(e) => setCollegeCity(e.target.value)} placeholder="city (optional)" className="form-input px-3 py-2 text-sm" />
                 <button

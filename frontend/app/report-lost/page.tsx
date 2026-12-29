@@ -6,7 +6,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { CheckCircle2, Loader2 } from "lucide-react";
-import { apiFetch, ApiError, ITEM_CATEGORIES, type LostItem } from "@/lib/api";
+import { apiFetch, ApiError, invalidateCachedData, ITEM_CATEGORIES, type LostItem } from "@/lib/api";
 import { ItemImageUpload } from "@/components/item-image-upload";
 import { useAuth } from "@/hooks/use-auth";
 
@@ -56,6 +56,7 @@ export default function ReportLostPage() {
         }),
       });
       setCreatedItem(created);
+      invalidateCachedData(["my_items", "my_matches", "admin_bootstrap"]);
       reset();
       setImagePath(null);
     } catch (err) {
@@ -87,8 +88,8 @@ export default function ReportLostPage() {
         <CheckCircle2 className="mx-auto h-12 w-12 text-zinc-100" />
         <h1 className="mt-4 text-2xl font-bold text-white">Lost item reported</h1>
         <p className="mt-2 text-sm text-zinc-400">
-          <strong className="text-zinc-100">{createdItem.title}</strong> is now saved. Run AI
-          matching to scan open found items from your campus.
+          <strong className="text-zinc-100">{createdItem.title}</strong> is now saved. Automatic
+          AI matching is running in the background and will notify you if strong candidates appear.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <Link href="/matches" className="btn-gradient rounded-lg px-5 py-2.5 text-sm font-semibold">

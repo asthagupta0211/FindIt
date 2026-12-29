@@ -1,5 +1,8 @@
 """Claims and ownership verification API routes (aligned with live Supabase DB)."""
 
+import hashlib
+import hmac
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from uuid import UUID
@@ -14,6 +17,8 @@ from app.database.supabase import get_supabase_admin_client
 from app.schemas.claims import (
     ClaimCreateRequest,
     ClaimResponse,
+    ConfirmPickupRequest,
+    PickupCodeResponse,
     VerificationAttemptResult,
     VerificationQuestionPrompt,
     VerifyClaimRequest,
@@ -332,6 +337,192 @@ async def verify_claim(
     return result
 
 
+def _compute_pickup_otp(claim_id: str, verified_at: str | None) -> str:
+    """Derive a deterministic, unforgeable 6-digit handover OTP via HMAC-SHA256."""
+    secret = get_settings().secret_key.encode("utf-8")
+    msg = f"findit-pickup-v1:{claim_id}:{verified_at or 'verified'}".encode("utf-8")
+    digest = hmac.new(secret, msg, hashlib.sha256).digest()
+    code_int = int.from_bytes(digest[:4], "big") % 1_000_000
+    return f"{code_int:06d}"
+
+
+def _extract_otp_digits(raw_value: str) -> str:
+    """Accept either a 6-digit OTP or a scanned FINDIT:PICKUP:<uuid>:<otp> QR payload."""
+    cleaned = raw_value.strip()
+    if cleaned.upper().startswith("FINDIT:PICKUP:"):
+        parts = cleaned.split(":")
+        if len(parts) >= 4:
+            return parts[3].strip()
+    return re.sub(r"\D", "", cleaned)
+
+
+def _complete_handover(claim: dict, actor_id: str, finder_id: str, method: str) -> dict[str, str]:
+    """Atomically mark item returned, claim completed, close competing matches, audit & notify."""
+    admin_client = get_supabase_admin_client()
+    claim_id = str(claim["id"])
+
+    admin_client.table(Tables.FOUND_ITEMS).update(
+        {"status": ItemStatus.RETURNED.value}
+    ).eq("id", claim["found_item_id"]).execute()
+
+    admin_client.table(Tables.CLAIMS).update(
+        {
+            "status": ClaimStatus.COMPLETED.value,
+            "completed_at": datetime.now(timezone.utc).isoformat(),
+        }
+    ).eq("id", claim_id).execute()
+
+    try:
+        if claim.get("match_id"):
+            admin_client.table(Tables.MATCHES).update({"status": "confirmed"}).eq(
+                "id", claim["match_id"]
+            ).execute()
+        other_q = (
+            admin_client.table(Tables.MATCHES)
+            .update({"status": "rejected"})
+            .eq("found_item_id", claim["found_item_id"])
+            .in_("status", ["suggested", "claimed"])
+        )
+        if claim.get("match_id"):
+            other_q = other_q.neq("id", claim["match_id"])
+        other_q.execute()
+    except Exception:
+        pass
+
+    try:
+        admin_client.table(Tables.AUDIT_LOGS).insert(
+            {
+                "college_id": str(claim["college_id"]),
+                "actor_id": actor_id,
+                "action": "pickup_confirmed_qr" if method == "qr_otp" else "item_returned",
+                "target_table": "claims",
+                "target_id": claim_id,
+                "details": {"found_item_id": str(claim["found_item_id"]), "method": method},
+            }
+        ).execute()
+    except Exception:
+        pass
+
+    for recipient in {finder_id, str(claim["claimant_id"])}:
+        if recipient:
+            create_notification(
+                user_id=recipient,
+                college_id=str(claim["college_id"]),
+                notification_type="item_returned",
+                title="Item handed over & returned!",
+                body=(
+                    "Pickup QR / handover code verified. Item is now marked as returned!"
+                    if method == "qr_otp"
+                    else "Thank you for helping recover a campus belonging on FindIt!"
+                ),
+                metadata={"claim_id": claim_id, "method": method},
+            )
+    return {"claim_id": claim_id, "item_status": ItemStatus.RETURNED.value, "method": method}
+
+
+@router.get("/{claim_id}/pickup-code", response_model=PickupCodeResponse)
+async def get_pickup_code(
+    claim_id: UUID,
+    current_user: dict = Depends(get_current_user),
+) -> PickupCodeResponse:
+    """Return the owner's Pickup QR payload & 6-digit handover OTP for a verified claim."""
+    admin_client = get_supabase_admin_client()
+    claim_resp = (
+        admin_client.table(Tables.CLAIMS)
+        .select("id, college_id, found_item_id, claimant_id, status, verified_at")
+        .eq("id", str(claim_id))
+        .maybe_single()
+        .execute()
+    )
+    claim = claim_resp.data if claim_resp else None
+    if not claim:
+        raise AppError("Claim not found.", status_code=status.HTTP_404_NOT_FOUND)
+    if claim["status"] != ClaimStatus.VERIFIED.value:
+        raise AppError(
+            "Pickup code is available only while a claim is verified and awaiting handoff.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    uid = str(current_user["id"])
+    role = current_user.get("role")
+    is_admin = role == UserRole.SUPER_ADMIN.value or (
+        role == UserRole.COLLEGE_ADMIN.value
+        and str(current_user.get("college_id")) == str(claim["college_id"])
+    )
+    if uid != str(claim["claimant_id"]) and not is_admin:
+        raise ForbiddenError("Only the verified owner can view the pickup QR and handover code.")
+
+    found_resp = (
+        admin_client.table(Tables.FOUND_ITEMS)
+        .select("title")
+        .eq("id", claim["found_item_id"])
+        .maybe_single()
+        .execute()
+    )
+    title = found_resp.data.get("title") if (found_resp and found_resp.data) else None
+    otp = _compute_pickup_otp(str(claim["id"]), claim.get("verified_at"))
+    return PickupCodeResponse(
+        claim_id=claim["id"],
+        found_item_title=title,
+        otp_code=otp,
+        qr_payload=f"FINDIT:PICKUP:{claim['id']}:{otp}",
+        status=claim["status"],
+    )
+
+
+@router.post("/{claim_id}/confirm-pickup")
+async def confirm_pickup_code(
+    claim_id: UUID,
+    payload: ConfirmPickupRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict[str, str]:
+    """Finder scans QR or enters the owner's 6-digit OTP to confirm safe in-person handover."""
+    admin_client = get_supabase_admin_client()
+    claim_resp = (
+        admin_client.table(Tables.CLAIMS)
+        .select("id, college_id, found_item_id, match_id, claimant_id, status, verified_at")
+        .eq("id", str(claim_id))
+        .maybe_single()
+        .execute()
+    )
+    claim = claim_resp.data if claim_resp else None
+    if not claim:
+        raise AppError("Claim not found.", status_code=status.HTTP_404_NOT_FOUND)
+    if claim["status"] != ClaimStatus.VERIFIED.value:
+        raise AppError(
+            "Only a verified claim awaiting handoff can be confirmed.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    found_resp = (
+        admin_client.table(Tables.FOUND_ITEMS)
+        .select("finder_id")
+        .eq("id", claim["found_item_id"])
+        .maybe_single()
+        .execute()
+    )
+    finder_id = str(found_resp.data["finder_id"]) if (found_resp and found_resp.data) else ""
+    uid = str(current_user["id"])
+    role = current_user.get("role")
+    is_admin = role == UserRole.SUPER_ADMIN.value or (
+        role == UserRole.COLLEGE_ADMIN.value
+        and str(current_user.get("college_id")) == str(claim["college_id"])
+    )
+    if uid != finder_id and not is_admin:
+        raise ForbiddenError("Only the finder (or a campus admin) can confirm the pickup code.")
+
+    expected = _compute_pickup_otp(str(claim["id"]), claim.get("verified_at"))
+    submitted = _extract_otp_digits(payload.otp_code)
+    if len(submitted) != 6 or not hmac.compare_digest(submitted, expected):
+        raise AppError(
+            "Invalid handover code. Ask the owner to show their 6-digit Pickup Code / QR and try again.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="invalid_pickup_code",
+        )
+
+    return _complete_handover(claim, uid, finder_id, method="qr_otp")
+
+
 @router.post("/{claim_id}/mark-returned")
 async def mark_item_returned(
     claim_id: UUID,
@@ -371,56 +562,4 @@ async def mark_item_returned(
     if uid not in (finder_id, str(claim["claimant_id"])) and not is_admin:
         raise ForbiddenError("You are not authorized to mark this item returned.")
 
-    admin_client.table(Tables.FOUND_ITEMS).update(
-        {"status": ItemStatus.RETURNED.value}
-    ).eq("id", claim["found_item_id"]).execute()
-
-    admin_client.table(Tables.CLAIMS).update(
-        {
-            "status": ClaimStatus.COMPLETED.value,
-            "completed_at": datetime.now(timezone.utc).isoformat(),
-        }
-    ).eq("id", str(claim_id)).execute()
-
-    try:
-        if claim.get("match_id"):
-            admin_client.table(Tables.MATCHES).update({"status": "confirmed"}).eq(
-                "id", claim["match_id"]
-            ).execute()
-        other_q = (
-            admin_client.table(Tables.MATCHES)
-            .update({"status": "rejected"})
-            .eq("found_item_id", claim["found_item_id"])
-            .in_("status", ["suggested", "claimed"])
-        )
-        if claim.get("match_id"):
-            other_q = other_q.neq("id", claim["match_id"])
-        other_q.execute()
-    except Exception:
-        pass
-
-    try:
-        admin_client.table(Tables.AUDIT_LOGS).insert(
-            {
-                "college_id": str(claim["college_id"]),
-                "actor_id": uid,
-                "action": "item_returned",
-                "target_table": "claims",
-                "target_id": str(claim_id),
-                "details": {"found_item_id": str(claim["found_item_id"])},
-            }
-        ).execute()
-    except Exception:
-        pass
-
-    for recipient in {finder_id, str(claim["claimant_id"])}:
-        if recipient:
-            create_notification(
-                user_id=recipient,
-                college_id=str(claim["college_id"]),
-                notification_type="item_returned",
-                title="Item marked as returned",
-                body="Thank you for helping recover a campus belonging on FindIt!",
-                metadata={"claim_id": str(claim_id)},
-            )
-    return {"claim_id": str(claim_id), "item_status": ItemStatus.RETURNED.value}
+    return _complete_handover(claim, uid, finder_id, method="manual")

@@ -50,6 +50,8 @@ export interface ExtractedItemAttributes {
   distinguishing_marks: string[];
   summary?: string | null;
   confidence?: number | null;
+  suggested_questions?: string[];
+  privacy_warning?: string | null;
   raw_attributes: Record<string, unknown>;
 }
 
@@ -178,6 +180,14 @@ export interface VerificationAttemptResult {
   message: string;
 }
 
+export interface PickupCodeResponse {
+  claim_id: string;
+  found_item_title?: string | null;
+  otp_code: string;
+  qr_payload: string;
+  status: string;
+}
+
 export interface NotificationItem {
   id: string;
   college_id?: string | null;
@@ -274,6 +284,7 @@ export interface AdminItemModerationRow {
   reporter_name?: string | null;
   title: string;
   category: string;
+  location?: string | null;
   status: string;
   created_at: string;
 }

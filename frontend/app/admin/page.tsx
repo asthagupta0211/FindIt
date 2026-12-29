@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Building2,
   CheckCircle2,
@@ -322,6 +322,33 @@ export default function AdminPage() {
     { id: "logs", label: "Audit Logs", count: logs.length, icon: ClipboardList },
   ];
 
+  const analytics = useMemo(() => {
+    const recoveryRate = stats && stats.found_items_count > 0
+      ? Math.round((stats.returned_items_count / stats.found_items_count) * 100)
+      : 0;
+    const catCounts = new Map<string, number>();
+    const locCounts = new Map<string, number>();
+    for (const item of items) {
+      const cat = (item.category || "unknown").replace("_", " ");
+      catCounts.set(cat, (catCounts.get(cat) ?? 0) + 1);
+      const loc = (item.location || "").trim();
+      if (loc) locCounts.set(loc, (locCounts.get(loc) ?? 0) + 1);
+    }
+    const topCategories = Array.from(catCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5);
+    const topLocations = Array.from(locCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5);
+    return {
+      recoveryRate,
+      topCategories,
+      topLocations,
+      maxCat: topCategories[0]?.[1] ?? 1,
+      maxLoc: topLocations[0]?.[1] ?? 1,
+    };
+  }, [stats, items]);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -357,21 +384,95 @@ export default function AdminPage() {
       )}
 
       {stats && (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          {[
-            { label: "Users", value: stats.users_count },
-            { label: "Lost items", value: stats.lost_items_count },
-            { label: "Found items", value: stats.found_items_count },
-            { label: "Claims to review", value: stats.claims_under_review_count },
-            { label: "Items returned", value: stats.returned_items_count },
-          ].map((metric) => (
-            <div key={metric.label} className="glass-card rounded-xl p-5">
+        <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            {[
+              { label: "Users", value: stats.users_count },
+              { label: "Lost items", value: stats.lost_items_count },
+              { label: "Found items", value: stats.found_items_count },
+              { label: "Claims to review", value: stats.claims_under_review_count },
+              { label: "Items returned", value: stats.returned_items_count },
+            ].map((metric) => (
+              <div key={metric.label} className="glass-card rounded-xl p-5">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                  {metric.label}
+                </p>
+                <p className="mt-2 text-2xl font-bold text-white">{metric.value}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-3">
+            <div className="glass-card rounded-xl p-5">
               <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                {metric.label}
+                Recovery rate
               </p>
-              <p className="mt-2 text-2xl font-bold text-white">{metric.value}</p>
+              <div className="mt-2 flex items-end justify-between">
+                <p className="text-2xl font-bold text-white">{analytics.recoveryRate}%</p>
+                <p className="text-xs text-zinc-400">
+                  {stats.returned_items_count} of {stats.found_items_count} found
+                </p>
+              </div>
+              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-emerald-200 transition-all"
+                  style={{ width: `${analytics.recoveryRate}%` }}
+                />
+              </div>
             </div>
-          ))}
+
+            <div className="glass-card rounded-xl p-5">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                Top categories
+              </p>
+              <div className="mt-2.5 space-y-2">
+                {analytics.topCategories.length === 0 ? (
+                  <p className="text-xs text-zinc-500">No item data yet.</p>
+                ) : (
+                  analytics.topCategories.map(([cat, count]) => (
+                    <div key={cat}>
+                      <div className="flex justify-between text-[11px]">
+                        <span className="capitalize text-zinc-300">{cat}</span>
+                        <span className="font-semibold text-white">{count}</span>
+                      </div>
+                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-zinc-400 to-white"
+                          style={{ width: `${Math.round((count / analytics.maxCat) * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="glass-card rounded-xl p-5">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                Campus hotspots
+              </p>
+              <div className="mt-2.5 space-y-2">
+                {analytics.topLocations.length === 0 ? (
+                  <p className="text-xs text-zinc-500">No location data yet.</p>
+                ) : (
+                  analytics.topLocations.map(([loc, count]) => (
+                    <div key={loc}>
+                      <div className="flex justify-between gap-2 text-[11px]">
+                        <span className="truncate text-zinc-300">{loc}</span>
+                        <span className="shrink-0 font-semibold text-white">{count}</span>
+                      </div>
+                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-zinc-400 to-white"
+                          style={{ width: `${Math.round((count / analytics.maxLoc) * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

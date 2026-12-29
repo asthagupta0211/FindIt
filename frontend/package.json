@@ -17,11 +17,13 @@
     "zod": "^3.23.8",
     "@hookform/resolvers": "^3.9.1",
     "clsx": "^2.1.1",
+    "qrcode": "^1.5.4",
     "tailwind-merge": "^2.5.5"
   },
   "devDependencies": {
     "typescript": "^5.7.2",
     "@types/node": "^22.10.0",
+    "@types/qrcode": "^1.5.5",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "postcss": "^8.4.49",

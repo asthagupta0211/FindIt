@@ -51,7 +51,9 @@ Required JSON schema:
   "visible_text": "short readable text visible on item (avoid sensitive ID numbers), else unknown",
   "distinguishing_marks": ["visible stickers, scratches, tags, patterns, etc."],
   "summary": "one short neutral sentence describing the item",
-  "confidence": 0.0
+  "confidence": 0.0,
+  "suggested_questions": ["2 to 3 short private verification questions the finder can ask the real owner to prove ownership — NEVER give away the answer inside the question"],
+  "privacy_warning": "short warning string if sensitive personal info is clearly visible (phone number, email, ID/roll number, bank/card number), else null"
 }"""
 
 
@@ -115,6 +117,21 @@ def _normalize_attributes(parsed: dict[str, Any], model_name: str) -> ExtractedI
     if isinstance(confidence_val, (int, float)):
         confidence = max(0.0, min(1.0, float(confidence_val)))
 
+    suggested_raw = parsed.get("suggested_questions")
+    suggested_questions = (
+        [str(q).strip() for q in suggested_raw if isinstance(q, str) and len(q.strip()) >= 5][:3]
+        if isinstance(suggested_raw, list)
+        else []
+    )
+
+    privacy_raw = parsed.get("privacy_warning")
+    privacy_warning = (
+        str(privacy_raw).strip()
+        if isinstance(privacy_raw, str)
+        and privacy_raw.strip().lower() not in ("", "null", "none", "unknown", "n/a")
+        else None
+    )
+
     title_raw = _clean_str(parsed.get("title_suggestion"))
 
     return ExtractedItemAttributes(
@@ -129,6 +146,8 @@ def _normalize_attributes(parsed: dict[str, Any], model_name: str) -> ExtractedI
         distinguishing_marks=marks,
         summary=_clean_str(parsed.get("summary")),
         confidence=confidence,
+        suggested_questions=suggested_questions,
+        privacy_warning=privacy_warning,
         raw_attributes=parsed,
     )
 

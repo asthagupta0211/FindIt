@@ -14,6 +14,7 @@ import {
   type VerificationAttemptResult,
 } from "@/lib/api";
 import { useAuth } from "@/hooks/use-auth";
+import { PickupQrPanel } from "@/components/pickup-qr-panel";
 
 function ClaimsContent() {
   const { user, loading: authLoading } = useAuth();
@@ -318,6 +319,21 @@ function ClaimsContent() {
                           </div>
                         )}
                       </div>
+
+                      {claim.status === "verified" && (
+                        <PickupQrPanel
+                          claimId={claim.id}
+                          isClaimant={isClaimant}
+                          onConfirmed={() => {
+                            setResultBanner(
+                              isClaimant
+                                ? "Item marked as received!"
+                                : "Handover code verified — item marked as returned!"
+                            );
+                            void loadClaims();
+                          }}
+                        />
+                      )}
 
                       {claim.cooldown_until && new Date(claim.cooldown_until) > new Date() && (
                         <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">

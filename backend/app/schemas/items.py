@@ -22,6 +22,8 @@ class ExtractedItemAttributes(BaseModel):
     distinguishing_marks: list[str] = Field(default_factory=list)
     summary: Optional[str] = None
     confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    suggested_questions: list[str] = Field(default_factory=list)
+    privacy_warning: Optional[str] = None
     raw_attributes: dict[str, Any] = Field(default_factory=dict)
 
 

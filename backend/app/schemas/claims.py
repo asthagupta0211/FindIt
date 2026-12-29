@@ -61,3 +61,15 @@ class VerificationAttemptResult(BaseModel):
     max_attempts: int
     cooldown_until: Optional[datetime] = None
     message: str
+
+
+class PickupCodeResponse(BaseModel):
+    claim_id: UUID
+    found_item_title: Optional[str] = None
+    otp_code: str
+    qr_payload: str
+    status: str
+
+
+class ConfirmPickupRequest(BaseModel):
+    otp_code: str = Field(..., min_length=6, max_length=120)

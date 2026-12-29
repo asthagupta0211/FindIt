@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { CheckCircle2, Loader2, Lock, Plus, Sparkles, Trash2 } from "lucide-react";
+import { CheckCircle2, Loader2, Lock, Plus, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
 import {
   analyzeItemImage,
   apiFetch,
@@ -259,6 +259,16 @@ export default function ReportFoundPage() {
               </div>
             )}
 
+            {aiAttributes && aiAttributes.privacy_warning && (
+              <div role="alert" className="mt-3 flex items-start gap-2 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-100">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                <div>
+                  <strong className="font-semibold">Privacy protection alert:</strong>{" "}
+                  {aiAttributes.privacy_warning} Avoid putting sensitive ID or phone numbers in the public description.
+                </div>
+              </div>
+            )}
+
             {aiAttributes && (
               <div className="mt-3 rounded-xl border border-white/10 bg-black/40 p-3.5 text-xs text-zinc-300">
                 <p className="font-semibold text-white">
@@ -407,6 +417,28 @@ export default function ReportFoundPage() {
                 Add question
               </button>
             </div>
+
+            {aiAttributes?.suggested_questions && aiAttributes.suggested_questions.length > 0 && fields.length < 5 && (
+              <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+                <p className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-200">
+                  <Sparkles className="h-3.5 w-3.5 text-zinc-200" />
+                  Suggested by Gemma 4 — click to add:
+                </p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {aiAttributes.suggested_questions.map((sq) => (
+                    <button
+                      key={sq}
+                      type="button"
+                      disabled={fields.length >= 5}
+                      onClick={() => append({ prompt: sq, answer: "" })}
+                      className="rounded-full border border-white/15 bg-black/40 px-3 py-1 text-left text-[11px] text-zinc-200 transition hover:border-white/35 hover:bg-white/[0.08]"
+                    >
+                      + {sq}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="mt-3 space-y-3">
               {fields.map((field, index) => (

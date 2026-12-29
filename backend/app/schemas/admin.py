@@ -82,6 +82,7 @@ class AdminItemModerationRow(BaseModel):
     reporter_name: Optional[str] = None
     title: str
     category: str
+    location: Optional[str] = None
     status: str
     created_at: datetime
 

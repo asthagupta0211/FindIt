@@ -164,7 +164,7 @@ async def get_admin_bootstrap(
     def _fetch_found():
         q = (
             admin_client.table(Tables.FOUND_ITEMS)
-            .select("id, college_id, finder_id, title, category, status, created_at")
+            .select("id, college_id, finder_id, title, category, campus_location, status, created_at")
             .order("created_at", desc=True)
             .limit(100)
         )
@@ -175,7 +175,7 @@ async def get_admin_bootstrap(
     def _fetch_lost():
         q = (
             admin_client.table(Tables.LOST_ITEMS)
-            .select("id, college_id, reporter_id, title, category, status, created_at")
+            .select("id, college_id, reporter_id, title, category, last_known_location, status, created_at")
             .order("created_at", desc=True)
             .limit(100)
         )
@@ -312,6 +312,7 @@ async def get_admin_bootstrap(
                 reporter_name=user_map.get(str(r["finder_id"])),
                 title=r["title"],
                 category=r["category"],
+                location=r.get("campus_location"),
                 status=r["status"],
                 created_at=r["created_at"],
             )
@@ -327,6 +328,7 @@ async def get_admin_bootstrap(
                 reporter_name=user_map.get(str(r["reporter_id"])),
                 title=r["title"],
                 category=r["category"],
+                location=r.get("last_known_location"),
                 status=r["status"],
                 created_at=r["created_at"],
             )
@@ -824,6 +826,7 @@ async def list_items_for_moderation(
                 reporter_name=user_map.get(str(r["finder_id"])),
                 title=r["title"],
                 category=r["category"],
+                location=r.get("campus_location"),
                 status=r["status"],
                 created_at=r["created_at"],
             )
@@ -839,6 +842,7 @@ async def list_items_for_moderation(
                 reporter_name=user_map.get(str(r["reporter_id"])),
                 title=r["title"],
                 category=r["category"],
+                location=r.get("last_known_location"),
                 status=r["status"],
                 created_at=r["created_at"],
             )

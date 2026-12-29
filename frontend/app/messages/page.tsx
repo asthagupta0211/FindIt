@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Bell, CheckCheck, CheckCircle2, Loader2, MessageSquareLock, Send } from "lucide-react";
+import { Bell, CheckCheck, CheckCircle2, Loader2, MessageSquareLock, QrCode, Send } from "lucide-react";
 import {
   apiFetch,
   ApiError,
@@ -14,6 +14,7 @@ import {
   type NotificationItem,
 } from "@/lib/api";
 import { useAuth } from "@/hooks/use-auth";
+import { PickupQrPanel } from "@/components/pickup-qr-panel";
 import { cn } from "@/lib/utils";
 
 function MessagesContent() {
@@ -30,6 +31,7 @@ function MessagesContent() {
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [showQrPanel, setShowQrPanel] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -89,6 +91,48 @@ function MessagesContent() {
   useEffect(() => {
     if (user && activeClaimId) loadThread(activeClaimId);
   }, [user, activeClaimId, loadThread]);
+
+  // Real-time visibility-aware polling (pauses automatically when tab is hidden)
+  useEffect(() => {
+    if (!user || isAdmin) return;
+    const msgTimer = setInterval(() => {
+      if (document.visibilityState !== "visible" || !activeClaimId) return;
+      apiFetch<MessageRecord[]>(`/notifications/conversations/${activeClaimId}/messages`)
+        .then((msgs) => {
+          setMessages((prev) => {
+            const hasPending = prev.some((m) => m.id.startsWith("temp-"));
+            if (hasPending) return prev;
+            setCachedData(`msgs:${activeClaimId}`, msgs);
+            return msgs;
+          });
+        })
+        .catch(() => {
+          // ignore background poll errors
+        });
+    }, 3000);
+
+    const inboxTimer = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      Promise.all([
+        apiFetch<ConversationSummary[]>("/notifications/conversations"),
+        apiFetch<NotificationItem[]>("/notifications"),
+      ])
+        .then(([convs, notifs]) => {
+          setConversations(convs);
+          setNotifications(notifs);
+          setCachedData("convs", convs);
+          setCachedData("notifs", notifs);
+        })
+        .catch(() => {
+          // ignore background poll errors
+        });
+    }, 6000);
+
+    return () => {
+      clearInterval(msgTimer);
+      clearInterval(inboxTimer);
+    };
+  }, [user, isAdmin, activeClaimId]);
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
@@ -294,9 +338,15 @@ function MessagesContent() {
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-5 py-4">
                   <div>
-                    <h2 className="text-base font-semibold text-white">
-                      {activeConv.found_item_title}
-                    </h2>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-base font-semibold text-white">
+                        {activeConv.found_item_title}
+                      </h2>
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
+                        Live
+                      </span>
+                    </div>
                     <p className="text-xs text-zinc-400">
                       {activeConv.counterpart_name} · Item status:{" "}
                       <span className="capitalize">
@@ -309,16 +359,32 @@ function MessagesContent() {
                     </p>
                   </div>
                   {activeConv.item_status !== "returned" ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleMarkReturned(activeConv.claim_id, Boolean(activeConv.is_claimant))
-                      }
-                      className="btn-outline-glass inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      {activeConv.is_claimant ? "Mark received" : "Mark returned"}
-                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowQrPanel((prev) => !prev)}
+                        className="btn-gradient inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
+                      >
+                        <QrCode className="h-3.5 w-3.5" />
+                        {activeConv.is_claimant
+                          ? showQrPanel
+                            ? "Hide Pickup QR"
+                            : "Show Pickup QR"
+                          : showQrPanel
+                          ? "Hide Verify Code"
+                          : "Verify Pickup Code"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleMarkReturned(activeConv.claim_id, Boolean(activeConv.is_claimant))
+                        }
+                        className="btn-outline-glass inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        {activeConv.is_claimant ? "Mark received" : "Mark returned"}
+                      </button>
+                    </div>
                   ) : (
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-200">
                       <CheckCircle2 className="h-3.5 w-3.5" />
@@ -326,6 +392,20 @@ function MessagesContent() {
                     </span>
                   )}
                 </div>
+
+                {showQrPanel && activeConv.item_status !== "returned" && (
+                  <div className="border-b border-white/10 px-5 pb-4">
+                    <PickupQrPanel
+                      claimId={activeConv.claim_id}
+                      isClaimant={Boolean(activeConv.is_claimant)}
+                      onConfirmed={() => {
+                        setShowQrPanel(false);
+                        setNotice("Handover QR verified — item marked as returned!");
+                        void loadInbox();
+                      }}
+                    />
+                  </div>
+                )}
 
                 <div className="flex-1 space-y-3 overflow-y-auto p-5">
                   {messages.length === 0 ? (

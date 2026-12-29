@@ -1,11 +1,11 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Bell, LogOut, Menu, SearchCheck, X } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
-import { prefetchCachedEndpoint } from "@/lib/api";
+import { apiFetch, prefetchCachedEndpoint, type NotificationItem } from "@/lib/api";
 
 const PREFETCH_MAP: Record<string, { path: string; cacheKey: string }> = {
   "/dashboard": { path: "/items/mine", cacheKey: "my_items" },
@@ -39,6 +39,7 @@ export function Navbar() {
   const router = useRouter();
   const { user, loading, logout } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   const isAdmin = user?.role === "college_admin" || user?.role === "super_admin";
   const allNavLinks = useMemo(() => {
@@ -46,6 +47,30 @@ export function Navbar() {
     return isAdmin ? adminNavLinks : studentNavLinks;
   }, [user, isAdmin]);
   const homeHref = !user ? "/" : isAdmin ? "/admin" : "/dashboard";
+
+  useEffect(() => {
+    if (!user || isAdmin) {
+      setUnreadCount(0);
+      return;
+    }
+    let active = true;
+    const poll = () => {
+      if (document.visibilityState !== "visible") return;
+      apiFetch<NotificationItem[]>("/notifications")
+        .then((list) => {
+          if (active) setUnreadCount(list.filter((n) => !n.is_read).length);
+        })
+        .catch(() => {
+          // ignore background badge errors
+        });
+    };
+    poll();
+    const timer = setInterval(poll, 15000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [user, isAdmin]);
 
   const navRef = useRef<HTMLElement>(null);
   const linkRefs = useRef<Record<string, HTMLAnchorElement | null>>({});
@@ -161,6 +186,11 @@ export function Navbar() {
                   aria-label="Notifications and Messages"
                 >
                   <Bell className="h-4 w-4" aria-hidden="true" />
+                  {unreadCount > 0 && (
+                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white px-1 text-[10px] font-bold text-zinc-950 shadow">
+                      {unreadCount > 9 ? "9+" : unreadCount}
+                    </span>
+                  )}
                 </Link>
               )}
               <div className="mr-1 text-right">

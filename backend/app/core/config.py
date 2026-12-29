@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import List
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,24 +26,39 @@ class Settings(BaseSettings):
     # CORS
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
-    # Supabase
+    # Supabase (supports both legacy anon/service_role and new publishable/secret key names)
     supabase_url: str = Field(default="", description="Supabase project URL")
-    supabase_anon_key: str = Field(default="", description="Supabase anon/public key")
+    supabase_anon_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("SUPABASE_ANON_KEY", "SUPABASE_PUBLISHABLE_KEY"),
+        description="Supabase anon/publishable key",
+    )
     supabase_service_role_key: str = Field(
-        default="", description="Supabase service role key (backend only)"
+        default="",
+        validation_alias=AliasChoices("SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEY"),
+        description="Supabase service role / secret key (backend only)",
     )
     supabase_storage_bucket: str = "item-images"
 
     # Google Gemma 4
     google_api_key: str = Field(default="", description="Google Gen AI API key")
-    gemma_model_name: str = "gemma-4-26b-a4b-it"
+    gemma_model_name: str = Field(
+        default="gemma-4-26b-a4b-it",
+        validation_alias=AliasChoices("GEMMA_MODEL_NAME", "GEMMA_MODEL"),
+    )
     gemma_fallback_enabled: bool = False
 
     # Security & Uploads
-    secret_key: str = "dev-insecure-change-me"
+    secret_key: str = Field(
+        default="dev-insecure-change-me",
+        validation_alias=AliasChoices("SECRET_KEY", "VERIFICATION_HASH_PEPPER"),
+    )
     max_image_size_mb: int = 5
     allowed_image_types: str = "image/jpeg,image/png,image/webp"
-    verification_max_attempts: int = 3
+    verification_max_attempts: int = Field(
+        default=3,
+        validation_alias=AliasChoices("VERIFICATION_MAX_ATTEMPTS", "MAX_VERIFICATION_ATTEMPTS"),
+    )
     verification_cooldown_minutes: int = 15
     signed_url_expiry_seconds: int = 3600
 

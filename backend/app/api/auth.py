@@ -1,4 +1,4 @@
-"""Authentication and college selection routes (Phase 1)."""
+"""Authentication and college selection routes (aligned with live Supabase schema)."""
 
 from fastapi import APIRouter, Depends, status
 
@@ -20,18 +20,46 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
+def _map_user_profile(row: dict) -> UserProfileResponse:
+    return UserProfileResponse(
+        id=row["id"],
+        email=row["email"],
+        full_name=row["full_name"],
+        role=row["role"],
+        college_id=row.get("college_id"),
+        student_id=row.get("student_id_code") or row.get("student_id"),
+        department=row.get("department"),
+        is_verified=bool(row.get("email_verified", row.get("is_verified", False))),
+        is_active=not bool(row.get("is_suspended", False)),
+    )
+
+
 @router.get("/colleges", response_model=list[CollegeSummary])
 async def list_active_colleges() -> list[CollegeSummary]:
     """List active registered colleges for the registration selector."""
     client = get_supabase_client()
     resp = (
         client.table(Tables.COLLEGES)
-        .select("id, name, slug, domain, city, state, country")
+        .select("id, name, slug, email_domains, city, country")
         .eq("is_active", True)
         .order("name")
         .execute()
     )
-    return [CollegeSummary(**row) for row in (resp.data or [])]
+    results: list[CollegeSummary] = []
+    for row in resp.data or []:
+        domains = row.get("email_domains") or []
+        results.append(
+            CollegeSummary(
+                id=row["id"],
+                name=row["name"],
+                slug=row["slug"],
+                domain=domains[0] if domains else None,
+                city=row.get("city"),
+                state=None,
+                country=row.get("country") or "IN",
+            )
+        )
+    return results
 
 
 @router.post(
@@ -43,10 +71,9 @@ async def register_student(payload: RegisterRequest) -> MessageResponse:
     """Register a new student account scoped to an active college."""
     admin_client = get_supabase_admin_client()
 
-    # Verify target college exists and is active
     college_resp = (
         admin_client.table(Tables.COLLEGES)
-        .select("id, name, domain, is_active")
+        .select("id, name, email_domains, is_active")
         .eq("id", str(payload.college_id))
         .maybe_single()
         .execute()
@@ -79,18 +106,18 @@ async def register_student(payload: RegisterRequest) -> MessageResponse:
         raise AppError("Account creation failed.", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     try:
-        admin_client.table(Tables.USER_PROFILES).insert(
+        admin_client.table(Tables.USER_PROFILES).upsert(
             {
                 "id": str(auth_user.id),
                 "college_id": str(payload.college_id),
                 "email": payload.email.lower(),
                 "full_name": payload.full_name.strip(),
-                "student_id": payload.student_id.strip() if payload.student_id else None,
-                "department": payload.department.strip() if payload.department else None,
+                "student_id_code": payload.student_id.strip() if payload.student_id else None,
                 "role": UserRole.STUDENT.value,
-                "is_verified": False,
-                "is_active": True,
-            }
+                "email_verified": False,
+                "is_suspended": False,
+            },
+            on_conflict="id",
         ).execute()
     except Exception as exc:
         logger.error("Profile creation failed for %s; rolling back auth user: %s", auth_user.id, exc)
@@ -131,7 +158,9 @@ async def login(payload: LoginRequest) -> AuthSessionResponse:
     admin_client = get_supabase_admin_client()
     profile_resp = (
         admin_client.table(Tables.USER_PROFILES)
-        .select("id, email, full_name, role, college_id, student_id, department, is_verified, is_active")
+        .select(
+            "id, email, full_name, role, college_id, student_id_code, email_verified, is_suspended"
+        )
         .eq("id", str(auth_user.id))
         .maybe_single()
         .execute()
@@ -139,18 +168,18 @@ async def login(payload: LoginRequest) -> AuthSessionResponse:
     profile = profile_resp.data if profile_resp else None
     if not profile:
         raise AppError("User profile not found.", status_code=status.HTTP_404_NOT_FOUND)
-    if not profile.get("is_active", True):
-        raise ForbiddenError("Account has been deactivated.")
+    if profile.get("is_suspended", False):
+        raise ForbiddenError("Account has been suspended.")
 
     return AuthSessionResponse(
         access_token=session.access_token,
         refresh_token=session.refresh_token,
         expires_in=session.expires_in,
-        user=UserProfileResponse(**profile),
+        user=_map_user_profile(profile),
     )
 
 
 @router.get("/me", response_model=UserProfileResponse)
 async def get_me(current_user: dict = Depends(get_current_user)) -> UserProfileResponse:
     """Return the currently authenticated user's profile."""
-    return UserProfileResponse(**current_user)
+    return _map_user_profile(current_user)

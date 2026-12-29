@@ -1,5 +1,6 @@
-"""Claims and ownership verification API routes (Phase 5)."""
+"""Claims and ownership verification API routes (aligned with live Supabase DB)."""
 
+from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, status
@@ -51,10 +52,10 @@ def _hydrate_claim(claim: dict, include_questions: bool = True) -> ClaimResponse
         claimant_id=claim["claimant_id"],
         match_id=claim.get("match_id"),
         status=claim["status"],
-        statement=claim.get("statement"),
+        statement=claim.get("admin_notes"),
         requires_admin_review=bool(claim.get("requires_admin_review", False)),
         attempt_count=int(claim.get("attempt_count", 0)),
-        max_attempts=settings.verification_max_attempts,
+        max_attempts=int(claim.get("max_attempts") or settings.verification_max_attempts),
         cooldown_until=claim.get("cooldown_until"),
         verified_at=claim.get("verified_at"),
         questions=questions,
@@ -68,14 +69,13 @@ async def create_claim(
     payload: ClaimCreateRequest,
     current_user: dict = Depends(get_current_user),
 ) -> ClaimResponse:
-    """Create a claim on a found item within the same college."""
     admin_client = get_supabase_admin_client()
     user_id = str(current_user["id"])
     college_id = str(current_user.get("college_id") or "")
 
     found_resp = (
         admin_client.table(Tables.FOUND_ITEMS)
-        .select("id, college_id, finder_id, status, estimated_value_tier")
+        .select("id, college_id, finder_id, status, is_high_value")
         .eq("id", str(payload.found_item_id))
         .maybe_single()
         .execute()
@@ -90,10 +90,9 @@ async def create_claim(
             "You cannot submit a claim on an item you reported as found.",
             status_code=status.HTTP_400_BAD_REQUEST,
         )
-    if found_item["status"] in (ItemStatus.RETURNED.value, ItemStatus.ARCHIVED.value):
+    if found_item["status"] in (ItemStatus.RETURNED.value, ItemStatus.CLOSED.value, ItemStatus.REMOVED.value):
         raise AppError("This item is no longer available for claims.", status_code=status.HTTP_400_BAD_REQUEST)
 
-    # Check if user already has a claim on this item
     existing = (
         admin_client.table(Tables.CLAIMS)
         .select("*")
@@ -108,13 +107,11 @@ async def create_claim(
     prompts = get_question_prompts(str(payload.found_item_id))
     manual_review = (
         is_item_manual_review_required(str(payload.found_item_id))
-        or found_item.get("estimated_value_tier") == "high"
+        or bool(found_item.get("is_high_value"))
         or len(prompts) == 0
     )
     initial_status = (
-        ClaimStatus.VERIFICATION_REQUIRED.value
-        if prompts
-        else ClaimStatus.UNDER_REVIEW.value
+        ClaimStatus.PENDING_VERIFICATION.value if prompts else ClaimStatus.UNDER_REVIEW.value
     )
 
     resp = (
@@ -127,8 +124,8 @@ async def create_claim(
                 "claimant_id": user_id,
                 "match_id": str(payload.match_id) if payload.match_id else None,
                 "status": initial_status,
-                "statement": payload.statement.strip() if payload.statement else None,
                 "requires_admin_review": manual_review,
+                "max_attempts": get_settings().verification_max_attempts,
             }
         )
         .execute()
@@ -139,12 +136,11 @@ async def create_claim(
     create_notification(
         user_id=str(found_item["finder_id"]),
         college_id=college_id,
-        notification_type="claim_request",
+        notification_type="claim_requested",
         title="New claim submitted on a found item",
         body="A student submitted a claim for an item you reported as found.",
         metadata={"claim_id": str(resp.data[0]["id"]), "found_item_id": str(payload.found_item_id)},
     )
-
     return _hydrate_claim(resp.data[0], include_questions=True)
 
 
@@ -152,7 +148,6 @@ async def create_claim(
 async def list_my_claims(
     current_user: dict = Depends(get_current_user),
 ) -> list[ClaimResponse]:
-    """List claims submitted by the user and claims on items the user found."""
     admin_client = get_supabase_admin_client()
     user_id = str(current_user["id"])
 
@@ -193,7 +188,6 @@ async def verify_claim(
     request: Request,
     current_user: dict = Depends(get_current_user),
 ) -> VerificationAttemptResult:
-    """Validate ownership verification answers on the backend with cooldown enforcement."""
     admin_client = get_supabase_admin_client()
     resp = (
         admin_client.table(Tables.CLAIMS)
@@ -227,7 +221,6 @@ async def mark_item_returned(
     claim_id: UUID,
     current_user: dict = Depends(get_current_user),
 ) -> dict[str, str]:
-    """Allow finder, approved claimant, or admin to mark the item as successfully returned."""
     admin_client = get_supabase_admin_client()
     claim_resp = (
         admin_client.table(Tables.CLAIMS)
@@ -239,9 +232,9 @@ async def mark_item_returned(
     claim = claim_resp.data if claim_resp else None
     if not claim:
         raise AppError("Claim not found.", status_code=status.HTTP_404_NOT_FOUND)
-    if claim["status"] != ClaimStatus.APPROVED.value:
+    if claim["status"] not in (ClaimStatus.VERIFIED.value, ClaimStatus.COMPLETED.value):
         raise AppError(
-            "Only an approved claim can mark an item as returned.",
+            "Only a verified claim can mark an item as returned.",
             status_code=status.HTTP_400_BAD_REQUEST,
         )
 
@@ -259,13 +252,19 @@ async def mark_item_returned(
         role == UserRole.COLLEGE_ADMIN.value
         and str(current_user.get("college_id")) == str(claim["college_id"])
     )
-
     if uid not in (finder_id, str(claim["claimant_id"])) and not is_admin:
         raise ForbiddenError("You are not authorized to mark this item returned.")
 
     admin_client.table(Tables.FOUND_ITEMS).update(
         {"status": ItemStatus.RETURNED.value}
     ).eq("id", claim["found_item_id"]).execute()
+
+    admin_client.table(Tables.CLAIMS).update(
+        {
+            "status": ClaimStatus.COMPLETED.value,
+            "completed_at": datetime.now(timezone.utc).isoformat(),
+        }
+    ).eq("id", str(claim_id)).execute()
 
     for recipient in {finder_id, str(claim["claimant_id"])}:
         if recipient:
@@ -277,5 +276,4 @@ async def mark_item_returned(
                 body="Thank you for helping recover a campus belonging on FindIt!",
                 metadata={"claim_id": str(claim_id)},
             )
-
     return {"claim_id": str(claim_id), "item_status": ItemStatus.RETURNED.value}

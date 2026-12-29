@@ -9,7 +9,7 @@ from typing import Callable
 from fastapi import Depends, Header
 
 from app.core.exceptions import ForbiddenError, UnauthorizedError
-from app.database.supabase import get_supabase_client, get_supabase_admin_client
+from app.database.supabase import get_supabase_admin_client, get_supabase_client
 
 
 def normalize_answer(value: str) -> str:
@@ -62,8 +62,10 @@ async def get_current_user(authorization: str | None = Header(default=None)) -> 
 
     admin_client = get_supabase_admin_client()
     profile_resp = (
-        admin_client.table("user_profiles")
-        .select("id, email, full_name, role, college_id, student_id, is_verified, is_active")
+        admin_client.table("users")
+        .select(
+            "id, email, full_name, role, college_id, student_id_code, email_verified, is_suspended, avatar_url"
+        )
         .eq("id", str(auth_user.id))
         .maybe_single()
         .execute()
@@ -71,9 +73,12 @@ async def get_current_user(authorization: str | None = Header(default=None)) -> 
     profile = profile_resp.data if profile_resp else None
     if not profile:
         raise UnauthorizedError("User profile not found.")
-    if not profile.get("is_active", True):
-        raise ForbiddenError("Account has been deactivated.")
+    if profile.get("is_suspended", False):
+        raise ForbiddenError("Account has been suspended.")
 
+    profile["student_id"] = profile.get("student_id_code")
+    profile["is_verified"] = bool(profile.get("email_verified", False))
+    profile["is_active"] = not bool(profile.get("is_suspended", False))
     return profile
 
 

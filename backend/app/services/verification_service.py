@@ -1,6 +1,5 @@
-"""Ownership verification service with scrypt validation and cooldown enforcement (Phase 5)."""
+"""Ownership verification service aligned with live Supabase DB (scrypt + cooldowns)."""
 
-import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -26,27 +25,16 @@ def _parse_iso_dt(value: str | datetime | None) -> Optional[datetime]:
         return None
 
 
-def _hash_ip(ip_address: str | None) -> Optional[str]:
-    if not ip_address:
-        return None
-    settings = get_settings()
-    raw = f"{settings.secret_key}:{ip_address}".encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()[:32]
-
-
 def is_item_manual_review_required(found_item_id: str) -> bool:
-    """Check whether a found item requires manual administrator review."""
     admin_client = get_supabase_admin_client()
     resp = (
-        admin_client.table(Tables.ITEM_PRIVATE_DETAILS)
-        .select("is_high_value, requires_manual_review")
-        .eq("found_item_id", found_item_id)
+        admin_client.table(Tables.FOUND_ITEMS)
+        .select("is_high_value")
+        .eq("id", found_item_id)
         .maybe_single()
         .execute()
     )
-    if resp and resp.data:
-        return bool(resp.data.get("is_high_value") or resp.data.get("requires_manual_review"))
-    return False
+    return bool(resp and resp.data and resp.data.get("is_high_value"))
 
 
 def get_question_prompts(found_item_id: str) -> list[dict]:
@@ -54,16 +42,22 @@ def get_question_prompts(found_item_id: str) -> list[dict]:
     admin_client = get_supabase_admin_client()
     resp = (
         admin_client.table(Tables.VERIFICATION_QUESTIONS)
-        .select("id, prompt, question_order")
+        .select("id, question_text, sort_order")
         .eq("found_item_id", found_item_id)
-        .order("question_order", desc=False)
+        .order("sort_order", desc=False)
         .execute()
     )
-    return resp.data or []
+    return [
+        {
+            "id": r["id"],
+            "prompt": r["question_text"],
+            "question_order": int(r.get("sort_order") or 1),
+        }
+        for r in (resp.data or [])
+    ]
 
 
 def check_claim_cooldown(claim: dict) -> None:
-    """Raise HTTP 429 if the claimant is currently in a verification cooldown window."""
     cooldown_until = _parse_iso_dt(claim.get("cooldown_until"))
     now = datetime.now(timezone.utc)
     if cooldown_until and cooldown_until > now:
@@ -80,13 +74,13 @@ def evaluate_claim_answers(
     answers: list[VerificationAnswerInput],
     client_ip: str | None = None,
 ) -> VerificationAttemptResult:
-    """Validate submitted answers against salted scrypt hashes on the backend."""
     settings = get_settings()
     admin_client = get_supabase_admin_client()
+    max_attempts = int(claim.get("max_attempts") or settings.verification_max_attempts)
 
-    if claim["status"] == ClaimStatus.APPROVED.value:
-        raise AppError("This claim has already been approved.", status_code=status.HTTP_400_BAD_REQUEST)
-    if claim["status"] in (ClaimStatus.REJECTED.value, ClaimStatus.WITHDRAWN.value):
+    if claim["status"] in (ClaimStatus.VERIFIED.value, ClaimStatus.COMPLETED.value):
+        raise AppError("This claim has already been verified.", status_code=status.HTTP_400_BAD_REQUEST)
+    if claim["status"] in (ClaimStatus.REJECTED.value, ClaimStatus.CANCELLED.value):
         raise AppError(
             f"Cannot verify a claim with status '{claim['status']}'.",
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -94,16 +88,15 @@ def evaluate_claim_answers(
 
     check_claim_cooldown(claim)
 
-    # Fetch stored hashed questions (service role only)
+    # Fetch verification questions referencing private_verification_secrets
     q_resp = (
         admin_client.table(Tables.VERIFICATION_QUESTIONS)
-        .select("id, answer_hash, answer_salt")
+        .select("id, secret_ref_id")
         .eq("found_item_id", claim["found_item_id"])
         .execute()
     )
-    stored_questions = q_resp.data or []
-    if not stored_questions:
-        # No automated questions — route directly to manual admin review
+    questions = [q for q in (q_resp.data or []) if q.get("secret_ref_id")]
+    if not questions:
         admin_client.table(Tables.CLAIMS).update(
             {"status": ClaimStatus.UNDER_REVIEW.value, "requires_admin_review": True}
         ).eq("id", claim["id"]).execute()
@@ -114,33 +107,50 @@ def evaluate_claim_answers(
             claim_status=ClaimStatus.UNDER_REVIEW.value,
             requires_admin_review=True,
             attempt_count=int(claim.get("attempt_count", 0)),
-            max_attempts=settings.verification_max_attempts,
+            max_attempts=max_attempts,
             cooldown_until=None,
-            message="No automated verification questions exist for this item. Your claim has been queued for administrator review.",
+            message="No automated verification questions exist for this item. Queued for administrator review.",
         )
 
-    # Guard against approving if another claim is already approved for this item
-    existing_approved = (
+    secret_ids = [str(q["secret_ref_id"]) for q in questions]
+    secrets_resp = (
+        admin_client.table(Tables.ITEM_PRIVATE_DETAILS)
+        .select("id, answer_hash, answer_salt")
+        .in_("id", secret_ids)
+        .execute()
+    )
+    secret_map = {str(s["id"]): s for s in (secrets_resp.data or [])}
+
+    existing_verified = (
         admin_client.table(Tables.CLAIMS)
         .select("id")
         .eq("found_item_id", claim["found_item_id"])
-        .eq("status", ClaimStatus.APPROVED.value)
+        .in_("status", [ClaimStatus.VERIFIED.value, ClaimStatus.COMPLETED.value])
         .neq("id", claim["id"])
         .limit(1)
         .execute()
     )
-    if existing_approved.data:
-        raise ForbiddenError("Another claim for this item has already been approved.")
+    if existing_verified.data:
+        raise ForbiddenError("Another claim for this item has already been verified.")
 
     answer_map = {str(a.question_id): a.answer for a in answers}
     matched_count = 0
-    for q in stored_questions:
+    question_results: dict[str, bool] = {}
+    for q in questions:
+        secret = secret_map.get(str(q["secret_ref_id"]))
+        if not secret:
+            continue
         candidate = answer_map.get(str(q["id"]), "")
-        if candidate and verify_answer_hash(candidate, q["answer_hash"], q["answer_salt"]):
+        is_match = bool(
+            candidate and verify_answer_hash(candidate, secret["answer_hash"], secret["answer_salt"])
+        )
+        question_results[str(q["id"])] = is_match
+        if is_match:
             matched_count += 1
 
-    total_questions = len(stored_questions)
-    all_matched = matched_count == total_questions
+    total_questions = len(questions)
+    all_matched = matched_count == total_questions and total_questions > 0
+    score = round(matched_count / total_questions, 4) if total_questions else 0.0
     new_attempt_count = int(claim.get("attempt_count", 0)) + 1
     requires_admin = bool(claim.get("requires_admin_review")) or is_item_manual_review_required(
         str(claim["found_item_id"])
@@ -148,44 +158,44 @@ def evaluate_claim_answers(
 
     now = datetime.now(timezone.utc)
     cooldown_until: Optional[datetime] = None
+    flagged_suspicious = False
 
     if all_matched:
         if requires_admin:
             new_status = ClaimStatus.UNDER_REVIEW.value
             verified_at = now.isoformat()
-            msg = (
-                "Your answers matched! Because this is a high-value or flagged item, "
-                "a college administrator will complete final approval before messaging unlocks."
-            )
+            msg = "Your answers matched! A campus administrator will complete final approval before messaging unlocks."
         else:
-            new_status = ClaimStatus.APPROVED.value
+            new_status = ClaimStatus.VERIFIED.value
             verified_at = now.isoformat()
             msg = "Ownership verified! Secure in-app messaging is now unlocked."
     else:
         verified_at = None
-        if new_attempt_count >= settings.verification_max_attempts:
+        if new_attempt_count >= max_attempts:
             cooldown_until = now + timedelta(minutes=settings.verification_cooldown_minutes)
             new_status = ClaimStatus.UNDER_REVIEW.value
             requires_admin = True
+            flagged_suspicious = True
             msg = (
                 f"Matched {matched_count}/{total_questions}. Maximum attempts reached — "
                 f"a {settings.verification_cooldown_minutes}-minute cooldown is active and the claim has been flagged for admin review."
             )
         else:
-            new_status = ClaimStatus.VERIFICATION_REQUIRED.value
-            remaining = settings.verification_max_attempts - new_attempt_count
+            new_status = ClaimStatus.PENDING_VERIFICATION.value
+            remaining = max_attempts - new_attempt_count
             msg = f"Matched {matched_count}/{total_questions} answers. You have {remaining} attempt(s) remaining."
 
-    # Record attempt row
     admin_client.table(Tables.VERIFICATION_ATTEMPTS).insert(
         {
             "college_id": claim["college_id"],
             "claim_id": claim["id"],
             "claimant_id": claim["claimant_id"],
+            "attempt_number": new_attempt_count,
             "passed": all_matched,
-            "matched_count": matched_count,
-            "total_questions": total_questions,
-            "ip_hash": _hash_ip(client_ip),
+            "score": score,
+            "question_results": question_results,
+            "flagged_suspicious": flagged_suspicious,
+            "ip_address": client_ip,
         }
     ).execute()
 
@@ -193,6 +203,7 @@ def evaluate_claim_answers(
         "attempt_count": new_attempt_count,
         "status": new_status,
         "requires_admin_review": requires_admin,
+        "verification_score": score,
         "cooldown_until": cooldown_until.isoformat() if cooldown_until else None,
     }
     if verified_at:
@@ -200,9 +211,9 @@ def evaluate_claim_answers(
 
     admin_client.table(Tables.CLAIMS).update(update_payload).eq("id", claim["id"]).execute()
 
-    if new_status == ClaimStatus.APPROVED.value:
+    if new_status == ClaimStatus.VERIFIED.value:
         admin_client.table(Tables.FOUND_ITEMS).update(
-            {"status": ItemStatus.VERIFIED.value}
+            {"status": ItemStatus.CLAIM_PENDING.value}
         ).eq("id", claim["found_item_id"]).execute()
 
     return VerificationAttemptResult(
@@ -212,7 +223,7 @@ def evaluate_claim_answers(
         claim_status=new_status,
         requires_admin_review=requires_admin,
         attempt_count=new_attempt_count,
-        max_attempts=settings.verification_max_attempts,
+        max_attempts=max_attempts,
         cooldown_until=cooldown_until,
         message=msg,
     )

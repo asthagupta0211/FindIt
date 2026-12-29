@@ -1,4 +1,4 @@
-"""Notifications and gated in-app messaging API routes (Phase 6)."""
+"""Notifications and gated in-app messaging API routes (aligned with live Supabase DB)."""
 
 from uuid import UUID
 
@@ -18,12 +18,10 @@ from app.services.notification_service import create_notification
 
 router = APIRouter(prefix="/notifications", tags=["Notifications & Messaging"])
 
+_MESSAGING_OPEN_STATUSES = [ClaimStatus.VERIFIED.value, ClaimStatus.COMPLETED.value]
 
-def _authorize_approved_claim(claim_id: str, current_user: dict) -> tuple[dict, str, str]:
-    """Ensure the claim exists, is APPROVED, and caller is claimant, finder, or admin.
 
-    Returns (claim, finder_id, counterpart_user_id).
-    """
+def _authorize_verified_claim(claim_id: str, current_user: dict) -> tuple[dict, str, str]:
     admin_client = get_supabase_admin_client()
     claim_resp = (
         admin_client.table(Tables.CLAIMS)
@@ -35,7 +33,7 @@ def _authorize_approved_claim(claim_id: str, current_user: dict) -> tuple[dict, 
     claim = claim_resp.data if claim_resp else None
     if not claim:
         raise AppError("Claim not found.", status_code=status.HTTP_404_NOT_FOUND)
-    if claim["status"] != ClaimStatus.APPROVED.value:
+    if claim["status"] not in _MESSAGING_OPEN_STATUSES:
         raise ForbiddenError(
             "Messaging is locked until ownership verification is approved."
         )
@@ -59,7 +57,6 @@ def _authorize_approved_claim(claim_id: str, current_user: dict) -> tuple[dict, 
         role == UserRole.COLLEGE_ADMIN.value
         and str(current_user.get("college_id")) == str(claim["college_id"])
     )
-
     if uid not in (finder_id, claimant_id) and not is_admin:
         raise ForbiddenError("You are not authorized to access this conversation.")
 
@@ -84,7 +81,6 @@ def _get_display_names(user_ids: list[str]) -> dict[str, str]:
 async def list_notifications(
     current_user: dict = Depends(get_current_user),
 ) -> list[NotificationResponse]:
-    """List notifications for the authenticated user."""
     admin_client = get_supabase_admin_client()
     resp = (
         admin_client.table(Tables.NOTIFICATIONS)
@@ -124,7 +120,6 @@ async def mark_all_notifications_read(
 async def list_conversations(
     current_user: dict = Depends(get_current_user),
 ) -> list[ConversationSummary]:
-    """List approved claim conversations for the current user (no email/phone exposed)."""
     admin_client = get_supabase_admin_client()
     uid = str(current_user["id"])
 
@@ -132,7 +127,7 @@ async def list_conversations(
         admin_client.table(Tables.CLAIMS)
         .select("id, found_item_id, claimant_id, status")
         .eq("claimant_id", uid)
-        .eq("status", ClaimStatus.APPROVED.value)
+        .in_("status", _MESSAGING_OPEN_STATUSES)
         .execute()
     )
     my_found = (
@@ -149,7 +144,7 @@ async def list_conversations(
             admin_client.table(Tables.CLAIMS)
             .select("id, found_item_id, claimant_id, status")
             .in_("found_item_id", list(found_map.keys()))
-            .eq("status", ClaimStatus.APPROVED.value)
+            .in_("status", _MESSAGING_OPEN_STATUSES)
             .execute()
         )
         for c in incoming.data or []:
@@ -210,7 +205,6 @@ async def list_conversations(
                 last_message_at=last_msg["created_at"] if last_msg else None,
             )
         )
-
     return summaries
 
 
@@ -219,8 +213,7 @@ async def list_messages(
     claim_id: UUID,
     current_user: dict = Depends(get_current_user),
 ) -> list[MessageResponse]:
-    """Fetch messages for an approved claim conversation."""
-    _authorize_approved_claim(str(claim_id), current_user)
+    _authorize_verified_claim(str(claim_id), current_user)
     admin_client = get_supabase_admin_client()
     uid = str(current_user["id"])
 
@@ -260,8 +253,7 @@ async def send_message(
     payload: MessageCreateRequest,
     current_user: dict = Depends(get_current_user),
 ) -> MessageResponse:
-    """Send an in-app message on an approved claim without exposing contact info."""
-    claim, _finder_id, counterpart_id = _authorize_approved_claim(str(claim_id), current_user)
+    claim, _finder_id, counterpart_id = _authorize_verified_claim(str(claim_id), current_user)
     admin_client = get_supabase_admin_client()
     uid = str(current_user["id"])
 
@@ -272,6 +264,7 @@ async def send_message(
                 "college_id": claim["college_id"],
                 "claim_id": str(claim_id),
                 "sender_id": uid,
+                "recipient_id": counterpart_id,
                 "body": payload.body.strip(),
             }
         )
@@ -289,7 +282,6 @@ async def send_message(
         body=payload.body.strip()[:140],
         metadata={"claim_id": str(claim_id)},
     )
-
     return MessageResponse(
         id=created["id"],
         claim_id=created["claim_id"],

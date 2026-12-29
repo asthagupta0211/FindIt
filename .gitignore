@@ -23,6 +23,17 @@ frontend/next-env.d.ts
 frontend/.env.local
 backend/.env
 
+# Keys, certificates & credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*service-account*.json
+*credentials*.json
+*.db
+*.sqlite
+*.sqlite3
+
 # OS & Editors
 .DS_Store
 Thumbs.db

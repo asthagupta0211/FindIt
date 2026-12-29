@@ -1,4 +1,4 @@
-"""College Administrator and Platform Super Administrator routes (Phase 7)."""
+"""College Administrator and Platform Super Administrator routes (aligned with live Supabase DB)."""
 
 from uuid import UUID
 
@@ -41,8 +41,8 @@ def _write_audit_log(
                 "college_id": college_id,
                 "actor_id": actor_id,
                 "action": action,
-                "entity_type": entity_type,
-                "entity_id": entity_id,
+                "target_table": entity_type,
+                "target_id": entity_id,
                 "details": details or {},
             }
         ).execute()
@@ -66,7 +66,6 @@ def _count_rows(table: str, college_id: str | None = None, extra_eq: dict | None
 async def get_admin_overview(
     current_user: dict = Depends(require_any_admin),
 ) -> AdminOverviewStats:
-    """Return college-scoped or platform-wide summary metrics."""
     is_super = current_user.get("role") == UserRole.SUPER_ADMIN.value
     college_id = None if is_super else str(current_user.get("college_id") or "")
 
@@ -88,14 +87,13 @@ async def get_admin_overview(
 async def list_claims_for_review(
     current_user: dict = Depends(require_any_admin),
 ) -> list[ClaimReviewItem]:
-    """List claims requiring manual administrator review."""
     admin_client = get_supabase_admin_client()
     is_super = current_user.get("role") == UserRole.SUPER_ADMIN.value
 
     query = (
         admin_client.table(Tables.CLAIMS)
         .select("*")
-        .in_("status", [ClaimStatus.UNDER_REVIEW.value, ClaimStatus.VERIFICATION_REQUIRED.value])
+        .in_("status", [ClaimStatus.UNDER_REVIEW.value, ClaimStatus.PENDING_VERIFICATION.value])
         .order("created_at", desc=True)
         .limit(50)
     )
@@ -131,7 +129,7 @@ async def list_claims_for_review(
             claimant_id=r["claimant_id"],
             claimant_name=user_map.get(str(r["claimant_id"])),
             status=r["status"],
-            statement=r.get("statement"),
+            statement=r.get("admin_notes"),
             attempt_count=int(r.get("attempt_count", 0)),
             requires_admin_review=bool(r.get("requires_admin_review", False)),
             created_at=r["created_at"],
@@ -146,7 +144,6 @@ async def decide_claim(
     payload: ClaimDecisionRequest,
     current_user: dict = Depends(require_any_admin),
 ) -> dict[str, str]:
-    """Approve or reject a claim manually, writing an immutable audit log entry."""
     admin_client = get_supabase_admin_client()
     is_super = current_user.get("role") == UserRole.SUPER_ADMIN.value
 
@@ -163,40 +160,42 @@ async def decide_claim(
     if not is_super and str(claim["college_id"]) != str(current_user.get("college_id")):
         raise ForbiddenError("Cannot moderate claims from another college.")
 
-    if payload.decision == ClaimStatus.APPROVED.value:
+    db_status = ClaimStatus.VERIFIED.value if payload.decision == "approved" else ClaimStatus.REJECTED.value
+
+    if db_status == ClaimStatus.VERIFIED.value:
         existing = (
             admin_client.table(Tables.CLAIMS)
             .select("id")
             .eq("found_item_id", claim["found_item_id"])
-            .eq("status", ClaimStatus.APPROVED.value)
+            .in_("status", [ClaimStatus.VERIFIED.value, ClaimStatus.COMPLETED.value])
             .neq("id", str(claim_id))
             .limit(1)
             .execute()
         )
         if existing.data:
             raise AppError(
-                "Another claim for this item is already approved.",
+                "Another claim for this item is already verified.",
                 status_code=status.HTTP_409_CONFLICT,
             )
 
     admin_client.table(Tables.CLAIMS).update(
         {
-            "status": payload.decision,
-            "reviewed_by": str(current_user["id"]),
-            "review_notes": payload.review_notes.strip() if payload.review_notes else None,
+            "status": db_status,
+            "admin_reviewer_id": str(current_user["id"]),
+            "admin_notes": payload.review_notes.strip() if payload.review_notes else None,
         }
     ).eq("id", str(claim_id)).execute()
 
-    if payload.decision == ClaimStatus.APPROVED.value:
+    if db_status == ClaimStatus.VERIFIED.value:
         admin_client.table(Tables.FOUND_ITEMS).update(
-            {"status": ItemStatus.VERIFIED.value}
+            {"status": ItemStatus.CLAIM_PENDING.value}
         ).eq("id", claim["found_item_id"]).execute()
 
     _write_audit_log(
         actor_id=str(current_user["id"]),
         college_id=str(claim["college_id"]),
         action=f"claim_{payload.decision}",
-        entity_type="claim",
+        entity_type="claims",
         entity_id=str(claim_id),
         details={"review_notes": payload.review_notes or ""},
     )
@@ -213,15 +212,13 @@ async def decide_claim(
         ),
         metadata={"claim_id": str(claim_id), "decision": payload.decision},
     )
-
-    return {"claim_id": str(claim_id), "status": payload.decision}
+    return {"claim_id": str(claim_id), "status": db_status}
 
 
 @router.get("/audit-logs", response_model=list[AuditLogResponse])
 async def list_audit_logs(
     current_user: dict = Depends(require_any_admin),
 ) -> list[AuditLogResponse]:
-    """List recent audit logs (scoped to own college for college_admin)."""
     admin_client = get_supabase_admin_client()
     is_super = current_user.get("role") == UserRole.SUPER_ADMIN.value
 
@@ -230,17 +227,41 @@ async def list_audit_logs(
         query = query.eq("college_id", str(current_user.get("college_id") or ""))
 
     resp = query.execute()
-    return [AuditLogResponse(**r) for r in (resp.data or [])]
+    return [
+        AuditLogResponse(
+            id=r["id"],
+            college_id=r.get("college_id"),
+            actor_id=r.get("actor_id"),
+            action=r["action"],
+            entity_type=r.get("target_table") or "",
+            entity_id=r.get("target_id"),
+            details=r.get("details") or {},
+            created_at=r["created_at"],
+        )
+        for r in (resp.data or [])
+    ]
 
 
 @router.get("/colleges", response_model=list[CollegeAdminResponse])
 async def list_all_colleges(
     _current_user: dict = Depends(require_super_admin),
 ) -> list[CollegeAdminResponse]:
-    """Super admin only: list all colleges including inactive ones."""
     admin_client = get_supabase_admin_client()
     resp = admin_client.table(Tables.COLLEGES).select("*").order("created_at", desc=True).execute()
-    return [CollegeAdminResponse(**r) for r in (resp.data or [])]
+    return [
+        CollegeAdminResponse(
+            id=r["id"],
+            name=r["name"],
+            slug=r["slug"],
+            domain=(r.get("email_domains") or [None])[0],
+            city=r.get("city"),
+            state=None,
+            country=r.get("country") or "IN",
+            is_active=bool(r.get("is_active", True)),
+            created_at=r["created_at"],
+        )
+        for r in (resp.data or [])
+    ]
 
 
 @router.post(
@@ -252,7 +273,6 @@ async def register_college(
     payload: CollegeCreateRequest,
     current_user: dict = Depends(require_super_admin),
 ) -> CollegeAdminResponse:
-    """Super admin only: register a new independent college tenant."""
     admin_client = get_supabase_admin_client()
     try:
         resp = (
@@ -261,10 +281,9 @@ async def register_college(
                 {
                     "name": payload.name.strip(),
                     "slug": payload.slug.strip().lower(),
-                    "domain": payload.domain.strip().lower() if payload.domain else None,
+                    "email_domains": [payload.domain.strip().lower()] if payload.domain else [],
                     "city": payload.city.strip() if payload.city else None,
-                    "state": payload.state.strip() if payload.state else None,
-                    "country": payload.country.strip(),
+                    "country": payload.country.strip() or "IN",
                     "is_active": True,
                 }
             )
@@ -272,7 +291,7 @@ async def register_college(
         )
     except Exception as exc:
         raise AppError(
-            "Could not register college. The slug or domain may already exist.",
+            "Could not register college. The slug may already exist.",
             status_code=status.HTTP_400_BAD_REQUEST,
         ) from exc
 
@@ -281,11 +300,21 @@ async def register_college(
         actor_id=str(current_user["id"]),
         college_id=str(created["id"]),
         action="college_registered",
-        entity_type="college",
+        entity_type="colleges",
         entity_id=str(created["id"]),
         details={"name": created["name"], "slug": created["slug"]},
     )
-    return CollegeAdminResponse(**created)
+    return CollegeAdminResponse(
+        id=created["id"],
+        name=created["name"],
+        slug=created["slug"],
+        domain=(created.get("email_domains") or [None])[0],
+        city=created.get("city"),
+        state=None,
+        country=created.get("country") or "IN",
+        is_active=bool(created.get("is_active", True)),
+        created_at=created["created_at"],
+    )
 
 
 @router.patch("/colleges/{college_id}/status", response_model=CollegeAdminResponse)
@@ -294,7 +323,6 @@ async def toggle_college_status(
     is_active: bool,
     current_user: dict = Depends(require_super_admin),
 ) -> CollegeAdminResponse:
-    """Super admin only: activate or deactivate a college."""
     admin_client = get_supabase_admin_client()
     resp = (
         admin_client.table(Tables.COLLEGES)
@@ -309,7 +337,17 @@ async def toggle_college_status(
         actor_id=str(current_user["id"]),
         college_id=str(college_id),
         action="college_activated" if is_active else "college_deactivated",
-        entity_type="college",
+        entity_type="colleges",
         entity_id=str(college_id),
     )
-    return CollegeAdminResponse(**updated)
+    return CollegeAdminResponse(
+        id=updated["id"],
+        name=updated["name"],
+        slug=updated["slug"],
+        domain=(updated.get("email_domains") or [None])[0],
+        city=updated.get("city"),
+        state=None,
+        country=updated.get("country") or "IN",
+        is_active=bool(updated.get("is_active", True)),
+        created_at=updated["created_at"],
+    )

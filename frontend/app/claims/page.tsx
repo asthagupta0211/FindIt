@@ -252,7 +252,7 @@ function ClaimsContent() {
                       </p>
                     </div>
 
-                    {claim.status === "approved" && (
+                    {(claim.status === "verified" || claim.status === "completed") && (
                       <div className="flex flex-wrap gap-2">
                         <Link
                           href={`/messages?claimId=${claim.id}`}
@@ -261,14 +261,16 @@ function ClaimsContent() {
                           <MessageSquareLock className="h-3.5 w-3.5" />
                           Open messages
                         </Link>
-                        <button
-                          type="button"
-                          onClick={() => handleMarkReturned(claim.id)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Mark returned
-                        </button>
+                        {claim.status !== "completed" && (
+                          <button
+                            type="button"
+                            onClick={() => handleMarkReturned(claim.id)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Mark returned
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -284,7 +286,7 @@ function ClaimsContent() {
                   )}
 
                   {isClaimant &&
-                    claim.status === "verification_required" &&
+                    claim.status === "pending_verification" &&
                     claim.questions.length > 0 && (
                       <div className="mt-4 space-y-3 border-t border-slate-100 pt-4">
                         <p className="text-xs font-semibold text-slate-700">

@@ -1,5 +1,6 @@
-"""Lost & found item reporting and private image upload routes (Phase 2)."""
+"""Lost & found item reporting and private image upload routes (aligned with live Supabase DB)."""
 
+from datetime import date, datetime, timezone
 from typing import Optional
 from uuid import UUID
 
@@ -38,7 +39,6 @@ def _require_college_id(user: dict) -> str:
 
 
 def _validate_image_ownership(image_path: str | None, college_id: str, user_id: str) -> None:
-    """Prevent users from attaching storage paths belonging to other users or colleges."""
     if not image_path:
         return
     expected_prefix = f"{college_id}/{user_id}/"
@@ -46,10 +46,74 @@ def _validate_image_ownership(image_path: str | None, college_id: str, user_id: 
         raise ForbiddenError("Invalid image path for your account.")
 
 
-def _attach_signed_url(row: dict) -> dict:
-    item = dict(row)
-    item["image_url"] = create_signed_image_url(item.get("image_path"))
-    return item
+def _to_date(val) -> date | None:
+    if val is None:
+        return None
+    if isinstance(val, date) and not isinstance(val, datetime):
+        return val
+    if isinstance(val, str) and len(val) >= 10:
+        try:
+            return date.fromisoformat(val[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def _date_to_iso_ts(d: date | None) -> str | None:
+    if not d:
+        return None
+    return datetime(d.year, d.month, d.day, tzinfo=timezone.utc).isoformat()
+
+
+def _map_found_item(row: dict) -> FoundItemResponse:
+    found_date = _to_date(row.get("found_at")) or _to_date(row.get("created_at")) or date.today()
+    return FoundItemResponse(
+        id=row["id"],
+        college_id=row["college_id"],
+        finder_id=row["finder_id"],
+        title=row["title"],
+        description=row.get("description"),
+        category=row.get("category") or "unknown",
+        color=row.get("color"),
+        brand=row.get("brand"),
+        material=None,
+        shape=None,
+        found_location=row.get("campus_location") or "",
+        found_date=found_date,
+        found_time_approx=None,
+        contact_preference=row.get("contact_preference") or "in_app_only",
+        image_path=row.get("image_path"),
+        image_url=create_signed_image_url(row.get("image_path")),
+        status=row.get("status") or "open",
+        estimated_value_tier="high" if row.get("is_high_value") else "standard",
+        ai_analyzed=bool(row.get("ai_analysis_completed", False)),
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+def _map_lost_item(row: dict) -> LostItemResponse:
+    return LostItemResponse(
+        id=row["id"],
+        college_id=row["college_id"],
+        owner_id=row["reporter_id"],
+        title=row["title"],
+        description=row.get("description"),
+        category=row.get("category") or "unknown",
+        color=row.get("color"),
+        brand=row.get("brand"),
+        distinctive_features=row.get("distinctive_features"),
+        last_known_location=row.get("last_known_location") or "",
+        lost_date=_to_date(row.get("lost_at")),
+        lost_time_approx=None,
+        image_path=row.get("reference_image_path"),
+        image_url=create_signed_image_url(row.get("reference_image_path")),
+        status=row.get("status") or "open",
+        estimated_value_tier="high" if row.get("is_high_value") else "standard",
+        ai_analyzed=False,
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
 
 
 def _persist_ai_features(
@@ -58,43 +122,30 @@ def _persist_ai_features(
     item_id: str,
     features: ExtractedItemAttributes,
 ) -> None:
-    """Persist Gemma 4 extracted (and user-verified) attributes in item_features."""
     admin_client = get_supabase_admin_client()
     row = {
         "college_id": college_id,
-        "item_kind": item_kind,
+        "item_type": item_kind,
         "lost_item_id": item_id if item_kind == "lost" else None,
         "found_item_id": item_id if item_kind == "found" else None,
         "model_name": features.model_name,
         "category": features.category.strip().lower(),
-        "colors": [c.strip().lower() for c in features.colors if c.strip()],
-        "brand": None if features.brand.lower() == "unknown" else features.brand.strip(),
-        "shape": None if features.shape.lower() == "unknown" else features.shape.strip(),
-        "material": None if features.material.lower() == "unknown" else features.material.strip(),
-        "visible_text": (
+        "sub_category": "unknown",
+        "primary_colors": [c.strip().lower() for c in features.colors if c.strip()],
+        "brand": features.brand.strip() if features.brand else "unknown",
+        "shape": features.shape.strip() if features.shape else "unknown",
+        "material": features.material.strip() if features.material else "unknown",
+        "readable_text": (
             None if features.visible_text.lower() == "unknown" else features.visible_text.strip()
         ),
         "distinguishing_marks": [m.strip() for m in features.distinguishing_marks if m.strip()],
-        "raw_attributes": features.raw_attributes,
-        "confidence": features.confidence,
-        "verified_by_user": True,
+        "raw_ai_output": features.raw_attributes,
+        "confidence_notes": (
+            f"confidence={features.confidence}" if features.confidence is not None else None
+        ),
+        "user_corrected": True,
     }
     admin_client.table(Tables.ITEM_FEATURES).insert(row).execute()
-
-
-@router.post(
-    "/analyze-image",
-    response_model=ExtractedItemAttributes,
-    status_code=status.HTTP_200_OK,
-)
-async def analyze_item_photo(
-    file: UploadFile = File(...),
-    current_user: dict = Depends(get_current_user),
-) -> ExtractedItemAttributes:
-    """Analyze an uploaded item photograph using Google Gemma 4 (backend only)."""
-    _require_college_id(current_user)
-    data, content_type, _extension = await validate_image_upload(file)
-    return analyze_item_image_with_gemma(data, content_type)
 
 
 @router.post(
@@ -106,7 +157,6 @@ async def upload_item_photo(
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
 ) -> ImageUploadResponse:
-    """Validate and upload an item photo to private Supabase Storage."""
     college_id = _require_college_id(current_user)
     user_id = str(current_user["id"])
 
@@ -118,13 +168,26 @@ async def upload_item_photo(
         college_id=college_id,
         user_id=user_id,
     )
-    signed_url = create_signed_image_url(object_path)
     return ImageUploadResponse(
         image_path=object_path,
-        signed_url=signed_url,
+        signed_url=create_signed_image_url(object_path),
         content_type=content_type,
         size_bytes=len(data),
     )
+
+
+@router.post(
+    "/analyze-image",
+    response_model=ExtractedItemAttributes,
+    status_code=status.HTTP_200_OK,
+)
+async def analyze_item_photo(
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+) -> ExtractedItemAttributes:
+    _require_college_id(current_user)
+    data, content_type, _extension = await validate_image_upload(file)
+    return analyze_item_image_with_gemma(data, content_type)
 
 
 @router.post(
@@ -136,33 +199,28 @@ async def report_found_item(
     payload: FoundItemCreate,
     current_user: dict = Depends(get_current_user),
 ) -> FoundItemResponse:
-    """Create a found-item report and store private details/hashes separately."""
     college_id = _require_college_id(current_user)
     user_id = str(current_user["id"])
     _validate_image_ownership(payload.image_path, college_id, user_id)
 
     admin_client = get_supabase_admin_client()
+    is_high_value = payload.is_high_value or payload.estimated_value_tier == "high"
 
     found_row = {
         "college_id": college_id,
         "finder_id": user_id,
         "title": payload.title.strip(),
         "category": payload.category.strip().lower(),
-        "color": payload.color.strip() if payload.color else None,
-        "brand": payload.brand.strip() if payload.brand else None,
-        "material": payload.material.strip() if payload.material else None,
-        "shape": payload.shape.strip() if payload.shape else None,
+        "color": payload.color.strip() if payload.color else "unknown",
+        "brand": payload.brand.strip() if payload.brand else "unknown",
         "description": payload.description.strip() if payload.description else None,
-        "found_location": payload.found_location.strip(),
-        "found_date": payload.found_date.isoformat(),
-        "found_time_approx": (
-            payload.found_time_approx.strip() if payload.found_time_approx else None
-        ),
+        "campus_location": payload.found_location.strip(),
+        "found_at": _date_to_iso_ts(payload.found_date),
         "contact_preference": payload.contact_preference,
-        "estimated_value_tier": payload.estimated_value_tier,
+        "is_high_value": is_high_value,
         "image_path": payload.image_path,
         "status": ItemStatus.OPEN.value,
-        "ai_analyzed": payload.ai_features is not None,
+        "ai_analysis_completed": payload.ai_features is not None,
     }
 
     resp = admin_client.table(Tables.FOUND_ITEMS).insert(found_row).execute()
@@ -172,47 +230,57 @@ async def report_found_item(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
     created = resp.data[0]
-    found_item_id = created["id"]
+    found_item_id = str(created["id"])
 
     if payload.ai_features is not None:
-        _persist_ai_features(
-            college_id=college_id,
-            item_kind="found",
-            item_id=found_item_id,
-            features=payload.ai_features,
-        )
+        _persist_ai_features(college_id, "found", found_item_id, payload.ai_features)
 
-    # Store private identifying details in the restricted separate table
-    is_high_value = payload.is_high_value or payload.estimated_value_tier == "high"
-    if payload.private_notes or is_high_value:
+    # Store each verification Q&A in private_verification_secrets + verification_questions
+    if payload.verification_questions:
+        for idx, q in enumerate(payload.verification_questions, start=1):
+            answer_hash, answer_salt = hash_verification_answer(q.answer)
+            secret_resp = (
+                admin_client.table(Tables.ITEM_PRIVATE_DETAILS)
+                .insert(
+                    {
+                        "college_id": college_id,
+                        "found_item_id": found_item_id,
+                        "prompt_label": q.prompt.strip(),
+                        "answer_hash": answer_hash,
+                        "answer_salt": answer_salt,
+                        "comparison_mode": "normalized_exact",
+                        "is_required": True,
+                    }
+                )
+                .execute()
+            )
+            secret_id = secret_resp.data[0]["id"] if secret_resp.data else None
+            if secret_id:
+                admin_client.table(Tables.VERIFICATION_QUESTIONS).insert(
+                    {
+                        "college_id": college_id,
+                        "found_item_id": found_item_id,
+                        "secret_ref_id": secret_id,
+                        "question_text": q.prompt.strip(),
+                        "sort_order": idx,
+                    }
+                ).execute()
+    elif payload.private_notes:
+        # Store freeform private note as a hashed non-empty reference if provided alone
+        note_hash, note_salt = hash_verification_answer(payload.private_notes)
         admin_client.table(Tables.ITEM_PRIVATE_DETAILS).insert(
             {
                 "college_id": college_id,
                 "found_item_id": found_item_id,
-                "private_notes": payload.private_notes.strip() if payload.private_notes else None,
-                "is_high_value": is_high_value,
-                "requires_manual_review": is_high_value,
+                "prompt_label": "Private identifying note (admin review)",
+                "answer_hash": note_hash,
+                "answer_salt": note_salt,
+                "comparison_mode": "admin_review",
+                "is_required": False,
             }
         ).execute()
 
-    # Hash and store any verification questions (never store plaintext answers)
-    if payload.verification_questions:
-        question_rows = []
-        for idx, q in enumerate(payload.verification_questions, start=1):
-            answer_hash, answer_salt = hash_verification_answer(q.answer)
-            question_rows.append(
-                {
-                    "college_id": college_id,
-                    "found_item_id": found_item_id,
-                    "prompt": q.prompt.strip(),
-                    "answer_hash": answer_hash,
-                    "answer_salt": answer_salt,
-                    "question_order": idx,
-                }
-            )
-        admin_client.table(Tables.VERIFICATION_QUESTIONS).insert(question_rows).execute()
-
-    return FoundItemResponse(**_attach_signed_url(created))
+    return _map_found_item(created)
 
 
 @router.get("/found", response_model=list[FoundItemResponse])
@@ -222,7 +290,6 @@ async def list_found_items(
     limit: int = Query(default=30, ge=1, le=100),
     current_user: dict = Depends(get_current_user),
 ) -> list[FoundItemResponse]:
-    """List found items scoped strictly to the user's college."""
     admin_client = get_supabase_admin_client()
     query = admin_client.table(Tables.FOUND_ITEMS).select("*").order("created_at", desc=True)
 
@@ -234,7 +301,7 @@ async def list_found_items(
         query = query.eq("status", item_status.strip().lower())
 
     resp = query.limit(limit).execute()
-    return [FoundItemResponse(**_attach_signed_url(row)) for row in (resp.data or [])]
+    return [_map_found_item(row) for row in (resp.data or [])]
 
 
 @router.get("/found/{item_id}", response_model=FoundItemResponse)
@@ -242,7 +309,6 @@ async def get_found_item(
     item_id: UUID,
     current_user: dict = Depends(get_current_user),
 ) -> FoundItemResponse:
-    """Get a single found item within the user's college (no private details returned)."""
     admin_client = get_supabase_admin_client()
     resp = (
         admin_client.table(Tables.FOUND_ITEMS)
@@ -259,8 +325,7 @@ async def get_found_item(
         and str(item["college_id"]) != _require_college_id(current_user)
     ):
         raise ForbiddenError("Cross-college access is not allowed.")
-
-    return FoundItemResponse(**_attach_signed_url(item))
+    return _map_found_item(item)
 
 
 @router.post(
@@ -272,7 +337,6 @@ async def report_lost_item(
     payload: LostItemCreate,
     current_user: dict = Depends(get_current_user),
 ) -> LostItemResponse:
-    """Create a lost-item report (reference photograph is optional)."""
     college_id = _require_college_id(current_user)
     user_id = str(current_user["id"])
     _validate_image_ownership(payload.image_path, college_id, user_id)
@@ -280,22 +344,20 @@ async def report_lost_item(
     admin_client = get_supabase_admin_client()
     lost_row = {
         "college_id": college_id,
-        "owner_id": user_id,
+        "reporter_id": user_id,
         "title": payload.title.strip(),
         "category": payload.category.strip().lower(),
-        "color": payload.color.strip() if payload.color else None,
-        "brand": payload.brand.strip() if payload.brand else None,
+        "color": payload.color.strip() if payload.color else "unknown",
+        "brand": payload.brand.strip() if payload.brand else "unknown",
         "distinctive_features": (
             payload.distinctive_features.strip() if payload.distinctive_features else None
         ),
         "description": payload.description.strip() if payload.description else None,
         "last_known_location": payload.last_known_location.strip(),
-        "lost_date": payload.lost_date.isoformat() if payload.lost_date else None,
-        "lost_time_approx": payload.lost_time_approx.strip() if payload.lost_time_approx else None,
-        "estimated_value_tier": payload.estimated_value_tier,
-        "image_path": payload.image_path,
+        "lost_at": _date_to_iso_ts(payload.lost_date),
+        "is_high_value": payload.estimated_value_tier == "high",
+        "reference_image_path": payload.image_path,
         "status": ItemStatus.OPEN.value,
-        "ai_analyzed": payload.ai_features is not None,
     }
 
     resp = admin_client.table(Tables.LOST_ITEMS).insert(lost_row).execute()
@@ -306,13 +368,8 @@ async def report_lost_item(
         )
     created = resp.data[0]
     if payload.ai_features is not None:
-        _persist_ai_features(
-            college_id=college_id,
-            item_kind="lost",
-            item_id=created["id"],
-            features=payload.ai_features,
-        )
-    return LostItemResponse(**_attach_signed_url(created))
+        _persist_ai_features(college_id, "lost", str(created["id"]), payload.ai_features)
+    return _map_lost_item(created)
 
 
 @router.get("/lost", response_model=list[LostItemResponse])
@@ -322,7 +379,6 @@ async def list_lost_items(
     limit: int = Query(default=30, ge=1, le=100),
     current_user: dict = Depends(get_current_user),
 ) -> list[LostItemResponse]:
-    """List lost items scoped strictly to the user's college."""
     admin_client = get_supabase_admin_client()
     query = admin_client.table(Tables.LOST_ITEMS).select("*").order("created_at", desc=True)
 
@@ -334,14 +390,13 @@ async def list_lost_items(
         query = query.eq("status", item_status.strip().lower())
 
     resp = query.limit(limit).execute()
-    return [LostItemResponse(**_attach_signed_url(row)) for row in (resp.data or [])]
+    return [_map_lost_item(row) for row in (resp.data or [])]
 
 
 @router.get("/mine", response_model=MyItemsResponse)
 async def list_my_items(
     current_user: dict = Depends(get_current_user),
 ) -> MyItemsResponse:
-    """List the authenticated user's own found and lost reports."""
     user_id = str(current_user["id"])
     admin_client = get_supabase_admin_client()
 
@@ -356,13 +411,12 @@ async def list_my_items(
     lost_resp = (
         admin_client.table(Tables.LOST_ITEMS)
         .select("*")
-        .eq("owner_id", user_id)
+        .eq("reporter_id", user_id)
         .order("created_at", desc=True)
         .limit(50)
         .execute()
     )
-
     return MyItemsResponse(
-        found_items=[FoundItemResponse(**_attach_signed_url(r)) for r in (found_resp.data or [])],
-        lost_items=[LostItemResponse(**_attach_signed_url(r)) for r in (lost_resp.data or [])],
+        found_items=[_map_found_item(r) for r in (found_resp.data or [])],
+        lost_items=[_map_lost_item(r) for r in (lost_resp.data or [])],
     )

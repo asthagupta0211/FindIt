@@ -1,4 +1,4 @@
-"""Domain enums and lightweight database table constants."""
+"""Domain enums and table constants aligned with the live Supabase schema."""
 
 from enum import Enum
 
@@ -10,36 +10,38 @@ class UserRole(str, Enum):
 
 
 class ItemStatus(str, Enum):
+    DRAFT = "draft"
     OPEN = "open"
     MATCHED = "matched"
     CLAIM_PENDING = "claim_pending"
-    VERIFIED = "verified"
     RETURNED = "returned"
-    ARCHIVED = "archived"
+    CLOSED = "closed"
+    REMOVED = "removed"
 
 
 class ClaimStatus(str, Enum):
-    PENDING = "pending"
-    VERIFICATION_REQUIRED = "verification_required"
+    PENDING_VERIFICATION = "pending_verification"
     UNDER_REVIEW = "under_review"
-    APPROVED = "approved"
+    VERIFIED = "verified"
     REJECTED = "rejected"
-    WITHDRAWN = "withdrawn"
+    CANCELLED = "cancelled"
+    COMPLETED = "completed"
 
 
 class MatchStatus(str, Enum):
     SUGGESTED = "suggested"
-    VIEWED = "viewed"
     DISMISSED = "dismissed"
     CLAIMED = "claimed"
+    CONFIRMED = "confirmed"
+    REJECTED = "rejected"
 
 
 class Tables:
     COLLEGES = "colleges"
-    USER_PROFILES = "user_profiles"
+    USER_PROFILES = "users"
     LOST_ITEMS = "lost_items"
     FOUND_ITEMS = "found_items"
-    ITEM_PRIVATE_DETAILS = "item_private_details"
+    ITEM_PRIVATE_DETAILS = "private_verification_secrets"
     ITEM_FEATURES = "item_features"
     ITEM_EMBEDDINGS = "item_embeddings"
     MATCHES = "matches"

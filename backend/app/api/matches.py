@@ -1,5 +1,6 @@
-"""Candidate matching API routes (Phase 4 — strictly college-scoped)."""
+"""Candidate matching API routes (aligned with live Supabase DB)."""
 
+from datetime import date, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, status
@@ -23,19 +24,30 @@ from app.services.matching_service import (
 router = APIRouter(prefix="/matches", tags=["Matches"])
 
 
+def _to_date(val) -> date | None:
+    if isinstance(val, date) and not isinstance(val, datetime):
+        return val
+    if isinstance(val, str) and len(val) >= 10:
+        try:
+            return date.fromisoformat(val[:10])
+        except ValueError:
+            return None
+    return None
+
+
 def _to_lost_summary(item: dict | None) -> MatchItemSummary | None:
     if not item:
         return None
     return MatchItemSummary(
         id=item["id"],
         title=item["title"],
-        category=item["category"],
+        category=item.get("category") or "unknown",
         color=item.get("color"),
         brand=item.get("brand"),
-        location=item["last_known_location"],
-        item_date=item.get("lost_date"),
-        status=item["status"],
-        image_url=create_signed_image_url(item.get("image_path")),
+        location=item.get("last_known_location") or "",
+        item_date=_to_date(item.get("lost_at")),
+        status=item.get("status") or "open",
+        image_url=create_signed_image_url(item.get("reference_image_path")),
     )
 
 
@@ -45,12 +57,12 @@ def _to_found_summary(item: dict | None) -> MatchItemSummary | None:
     return MatchItemSummary(
         id=item["id"],
         title=item["title"],
-        category=item["category"],
+        category=item.get("category") or "unknown",
         color=item.get("color"),
         brand=item.get("brand"),
-        location=item["found_location"],
-        item_date=item.get("found_date"),
-        status=item["status"],
+        location=item.get("campus_location") or "",
+        item_date=_to_date(item.get("found_at")),
+        status=item.get("status") or "open",
         image_url=create_signed_image_url(item.get("image_path")),
     )
 
@@ -78,6 +90,15 @@ def _hydrate_matches(rows: list[dict]) -> list[MatchCandidateResponse]:
 
     hydrated: list[MatchCandidateResponse] = []
     for r in rows:
+        ctx = float(r.get("context_score", 0))
+        expl = r.get("explanation")
+        if isinstance(expl, list):
+            expl_list = [str(e) for e in expl]
+        elif isinstance(expl, dict):
+            expl_list = [f"{k}: {v}" for k, v in expl.items()]
+        else:
+            expl_list = []
+
         hydrated.append(
             MatchCandidateResponse(
                 id=r["id"],
@@ -88,10 +109,10 @@ def _hydrate_matches(rows: list[dict]) -> list[MatchCandidateResponse]:
                 visual_score=(
                     float(r["visual_score"]) if r.get("visual_score") is not None else None
                 ),
-                location_score=float(r.get("location_score", 0)),
-                temporal_score=float(r.get("temporal_score", 0)),
+                location_score=ctx,
+                temporal_score=ctx,
                 overall_score=float(r.get("overall_score", 0)),
-                explanation=list(r.get("explanation") or []),
+                explanation=expl_list,
                 status=r.get("status", "suggested"),
                 lost_item=_to_lost_summary(lost_map.get(str(r["lost_item_id"]))),
                 found_item=_to_found_summary(found_map.get(str(r["found_item_id"]))),
@@ -118,7 +139,6 @@ async def match_for_lost_item(
     lost_item_id: UUID,
     current_user: dict = Depends(get_current_user),
 ) -> RunMatchingResponse:
-    """Compute and store ranked candidate found items for a lost item (same college only)."""
     admin_client = get_supabase_admin_client()
     resp = (
         admin_client.table(Tables.LOST_ITEMS)
@@ -131,7 +151,7 @@ async def match_for_lost_item(
     if not lost_item:
         raise AppError("Lost item not found.", status_code=status.HTTP_404_NOT_FOUND)
 
-    _authorize_item_access(current_user, lost_item["owner_id"], lost_item["college_id"])
+    _authorize_item_access(current_user, lost_item["reporter_id"], lost_item["college_id"])
     evaluated, saved = run_matching_for_lost_item(lost_item)
     return RunMatchingResponse(
         item_id=lost_item_id,
@@ -147,7 +167,6 @@ async def match_for_found_item(
     found_item_id: UUID,
     current_user: dict = Depends(get_current_user),
 ) -> RunMatchingResponse:
-    """Compute and store ranked candidate lost items for a found item (same college only)."""
     admin_client = get_supabase_admin_client()
     resp = (
         admin_client.table(Tables.FOUND_ITEMS)
@@ -175,13 +194,12 @@ async def match_for_found_item(
 async def list_my_matches(
     current_user: dict = Depends(get_current_user),
 ) -> list[MatchCandidateResponse]:
-    """List candidate matches involving the authenticated user's lost or found items."""
     user_id = str(current_user["id"])
     college_id = str(current_user.get("college_id") or "")
     admin_client = get_supabase_admin_client()
 
     my_lost = (
-        admin_client.table(Tables.LOST_ITEMS).select("id").eq("owner_id", user_id).execute()
+        admin_client.table(Tables.LOST_ITEMS).select("id").eq("reporter_id", user_id).execute()
     )
     my_found = (
         admin_client.table(Tables.FOUND_ITEMS).select("id").eq("finder_id", user_id).execute()
@@ -225,7 +243,6 @@ async def update_match_status(
     new_status: MatchStatusUpdate,
     current_user: dict = Depends(get_current_user),
 ) -> dict[str, str]:
-    """Allow owner, finder, or admin to mark a candidate match viewed or dismissed."""
     admin_client = get_supabase_admin_client()
     resp = (
         admin_client.table(Tables.MATCHES)
@@ -245,7 +262,7 @@ async def update_match_status(
         if role != UserRole.COLLEGE_ADMIN.value:
             lost = (
                 admin_client.table(Tables.LOST_ITEMS)
-                .select("owner_id")
+                .select("reporter_id")
                 .eq("id", match_row["lost_item_id"])
                 .maybe_single()
                 .execute()
@@ -258,7 +275,7 @@ async def update_match_status(
                 .execute()
             )
             uid = str(current_user["id"])
-            is_owner = lost and lost.data and str(lost.data["owner_id"]) == uid
+            is_owner = lost and lost.data and str(lost.data["reporter_id"]) == uid
             is_finder = found and found.data and str(found.data["finder_id"]) == uid
             if not (is_owner or is_finder):
                 raise ForbiddenError("You do not have access to this match.")

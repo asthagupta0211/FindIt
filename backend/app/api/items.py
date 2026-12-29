@@ -136,7 +136,9 @@ def _persist_ai_features(
         "shape": features.shape.strip() if features.shape else "unknown",
         "material": features.material.strip() if features.material else "unknown",
         "readable_text": (
-            None if features.visible_text.lower() == "unknown" else features.visible_text.strip()
+            features.visible_text.strip()
+            if features.visible_text and features.visible_text.strip()
+            else "unknown"
         ),
         "distinguishing_marks": [m.strip() for m in features.distinguishing_marks if m.strip()],
         "raw_ai_output": features.raw_attributes,
@@ -242,38 +244,24 @@ async def report_found_item(
     if payload.ai_features is not None:
         _persist_ai_features(college_id, "found", found_item_id, payload.ai_features)
 
-    # Store each verification Q&A in private_verification_secrets + verification_questions
+    # Store each verification Q&A strictly in private_verification_secrets.
+    # (verification_questions requires claim_id in live schema, so prompts are served from
+    # private_verification_secrets using ONLY id + prompt_label — never hash/salt!)
     if payload.verification_questions:
-        for idx, q in enumerate(payload.verification_questions, start=1):
+        for q in payload.verification_questions:
             answer_hash, answer_salt = hash_verification_answer(q.answer)
-            secret_resp = (
-                admin_client.table(Tables.ITEM_PRIVATE_DETAILS)
-                .insert(
-                    {
-                        "college_id": college_id,
-                        "found_item_id": found_item_id,
-                        "prompt_label": q.prompt.strip(),
-                        "answer_hash": answer_hash,
-                        "answer_salt": answer_salt,
-                        "comparison_mode": "normalized_exact",
-                        "is_required": True,
-                    }
-                )
-                .execute()
-            )
-            secret_id = secret_resp.data[0]["id"] if secret_resp.data else None
-            if secret_id:
-                admin_client.table(Tables.VERIFICATION_QUESTIONS).insert(
-                    {
-                        "college_id": college_id,
-                        "found_item_id": found_item_id,
-                        "secret_ref_id": secret_id,
-                        "question_text": q.prompt.strip(),
-                        "sort_order": idx,
-                    }
-                ).execute()
+            admin_client.table(Tables.ITEM_PRIVATE_DETAILS).insert(
+                {
+                    "college_id": college_id,
+                    "found_item_id": found_item_id,
+                    "prompt_label": q.prompt.strip(),
+                    "answer_hash": answer_hash,
+                    "answer_salt": answer_salt,
+                    "comparison_mode": "normalized_exact",
+                    "is_required": True,
+                }
+            ).execute()
     elif payload.private_notes:
-        # Store freeform private note as a hashed non-empty reference if provided alone
         note_hash, note_salt = hash_verification_answer(payload.private_notes)
         admin_client.table(Tables.ITEM_PRIVATE_DETAILS).insert(
             {
@@ -282,7 +270,7 @@ async def report_found_item(
                 "prompt_label": "Private identifying note (admin review)",
                 "answer_hash": note_hash,
                 "answer_salt": note_salt,
-                "comparison_mode": "admin_review",
+                "comparison_mode": "normalized_exact",
                 "is_required": False,
             }
         ).execute()

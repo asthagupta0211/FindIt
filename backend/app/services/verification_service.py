@@ -38,22 +38,26 @@ def is_item_manual_review_required(found_item_id: str) -> bool:
 
 
 def get_question_prompts(found_item_id: str) -> list[dict]:
-    """Return ONLY question id, prompt, and order (NEVER answer_hash or answer_salt)."""
+    """Return ONLY id, prompt, and order from private_verification_secrets.
+
+    NEVER selects or returns answer_hash or answer_salt.
+    """
     admin_client = get_supabase_admin_client()
     resp = (
-        admin_client.table(Tables.VERIFICATION_QUESTIONS)
-        .select("id, question_text, sort_order")
+        admin_client.table(Tables.ITEM_PRIVATE_DETAILS)
+        .select("id, prompt_label, is_required, created_at")
         .eq("found_item_id", found_item_id)
-        .order("sort_order", desc=False)
+        .eq("is_required", True)
+        .order("created_at", desc=False)
         .execute()
     )
     return [
         {
             "id": r["id"],
-            "prompt": r["question_text"],
-            "question_order": int(r.get("sort_order") or 1),
+            "prompt": r["prompt_label"],
+            "question_order": idx,
         }
-        for r in (resp.data or [])
+        for idx, r in enumerate(resp.data or [], start=1)
     ]
 
 
@@ -88,15 +92,16 @@ def evaluate_claim_answers(
 
     check_claim_cooldown(claim)
 
-    # Fetch verification questions referencing private_verification_secrets
-    q_resp = (
-        admin_client.table(Tables.VERIFICATION_QUESTIONS)
-        .select("id, secret_ref_id")
+    # Fetch required hashed secrets directly from private_verification_secrets (service role only)
+    secrets_resp = (
+        admin_client.table(Tables.ITEM_PRIVATE_DETAILS)
+        .select("id, answer_hash, answer_salt")
         .eq("found_item_id", claim["found_item_id"])
+        .eq("is_required", True)
         .execute()
     )
-    questions = [q for q in (q_resp.data or []) if q.get("secret_ref_id")]
-    if not questions:
+    secrets_list = secrets_resp.data or []
+    if not secrets_list:
         admin_client.table(Tables.CLAIMS).update(
             {"status": ClaimStatus.UNDER_REVIEW.value, "requires_admin_review": True}
         ).eq("id", claim["id"]).execute()
@@ -111,15 +116,6 @@ def evaluate_claim_answers(
             cooldown_until=None,
             message="No automated verification questions exist for this item. Queued for administrator review.",
         )
-
-    secret_ids = [str(q["secret_ref_id"]) for q in questions]
-    secrets_resp = (
-        admin_client.table(Tables.ITEM_PRIVATE_DETAILS)
-        .select("id, answer_hash, answer_salt")
-        .in_("id", secret_ids)
-        .execute()
-    )
-    secret_map = {str(s["id"]): s for s in (secrets_resp.data or [])}
 
     existing_verified = (
         admin_client.table(Tables.CLAIMS)
@@ -136,19 +132,16 @@ def evaluate_claim_answers(
     answer_map = {str(a.question_id): a.answer for a in answers}
     matched_count = 0
     question_results: dict[str, bool] = {}
-    for q in questions:
-        secret = secret_map.get(str(q["secret_ref_id"]))
-        if not secret:
-            continue
-        candidate = answer_map.get(str(q["id"]), "")
+    for secret in secrets_list:
+        candidate = answer_map.get(str(secret["id"]), "")
         is_match = bool(
             candidate and verify_answer_hash(candidate, secret["answer_hash"], secret["answer_salt"])
         )
-        question_results[str(q["id"])] = is_match
+        question_results[str(secret["id"])] = is_match
         if is_match:
             matched_count += 1
 
-    total_questions = len(questions)
+    total_questions = len(secrets_list)
     all_matched = matched_count == total_questions and total_questions > 0
     score = round(matched_count / total_questions, 4) if total_questions else 0.0
     new_attempt_count = int(claim.get("attempt_count", 0)) + 1

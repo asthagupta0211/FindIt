@@ -7,6 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, status
 
+from app.api.auth import invalidate_colleges_cache
 from app.core.exceptions import AppError, ForbiddenError
 from app.core.logging import get_logger
 from app.core.security import invalidate_user_auth_cache, require_roles
@@ -207,15 +208,6 @@ async def get_admin_bootstrap(
         f_lost = pool.submit(_fetch_lost)
         f_claims = pool.submit(_fetch_claims)
         f_logs = pool.submit(_fetch_logs)
-        f_c_users = pool.submit(_count_rows, Tables.USER_PROFILES, college_scope)
-        f_c_lost = pool.submit(_count_rows, Tables.LOST_ITEMS, college_scope)
-        f_c_found = pool.submit(_count_rows, Tables.FOUND_ITEMS, college_scope)
-        f_c_review = pool.submit(
-            _count_rows, Tables.CLAIMS, college_scope, {"status": ClaimStatus.UNDER_REVIEW.value}
-        )
-        f_c_returned = pool.submit(
-            _count_rows, Tables.FOUND_ITEMS, college_scope, {"status": ItemStatus.RETURNED.value}
-        )
 
         college_rows = f_colleges.result()
         user_rows = f_users.result()
@@ -224,13 +216,37 @@ async def get_admin_bootstrap(
         claim_rows = f_claims.result()
         log_rows = f_logs.result()
 
+    # Reuse fetched arrays for stats counts when under query limits (saves 5 DB round-trips!)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        f_c_users = pool.submit(_count_rows, Tables.USER_PROFILES, college_scope) if len(user_rows) >= 200 else None
+        f_c_lost = pool.submit(_count_rows, Tables.LOST_ITEMS, college_scope) if len(lost_rows) >= 100 else None
+        f_c_found = pool.submit(_count_rows, Tables.FOUND_ITEMS, college_scope) if len(found_rows) >= 100 else None
+        f_c_review = (
+            pool.submit(_count_rows, Tables.CLAIMS, college_scope, {"status": ClaimStatus.UNDER_REVIEW.value})
+            if len(claim_rows) >= 50
+            else None
+        )
+        f_c_returned = (
+            pool.submit(_count_rows, Tables.FOUND_ITEMS, college_scope, {"status": ItemStatus.RETURNED.value})
+            if len(found_rows) >= 100
+            else None
+        )
+
         stats = AdminOverviewStats(
             scope="platform" if is_super else "college",
-            users_count=f_c_users.result(),
-            lost_items_count=f_c_lost.result(),
-            found_items_count=f_c_found.result(),
-            claims_under_review_count=f_c_review.result(),
-            returned_items_count=f_c_returned.result(),
+            users_count=f_c_users.result() if f_c_users else len(user_rows),
+            lost_items_count=f_c_lost.result() if f_c_lost else len(lost_rows),
+            found_items_count=f_c_found.result() if f_c_found else len(found_rows),
+            claims_under_review_count=(
+                f_c_review.result()
+                if f_c_review
+                else sum(1 for r in claim_rows if r.get("status") == ClaimStatus.UNDER_REVIEW.value)
+            ),
+            returned_items_count=(
+                f_c_returned.result()
+                if f_c_returned
+                else sum(1 for r in found_rows if r.get("status") == ItemStatus.RETURNED.value)
+            ),
         )
 
     college_map = {str(r["id"]): r["name"] for r in college_rows}
@@ -1031,6 +1047,7 @@ async def register_college(
                 status_code=status.HTTP_400_BAD_REQUEST,
             ) from exc
 
+    invalidate_colleges_cache()
     _write_audit_log(
         actor_id=str(current_user["id"]),
         college_id=created_college_id,
@@ -1076,6 +1093,7 @@ async def toggle_college_status(
     if not resp.data:
         raise AppError("College not found.", status_code=status.HTTP_404_NOT_FOUND)
     updated = resp.data[0]
+    invalidate_colleges_cache()
     _write_audit_log(
         actor_id=str(current_user["id"]),
         college_id=str(college_id),

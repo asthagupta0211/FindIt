@@ -184,24 +184,31 @@ async def list_conversations(
         cp_id = str(fi["finder_id"]) if str(c["claimant_id"]) == uid else str(c["claimant_id"])
         counterpart_ids.append(cp_id)
 
-    name_map = _get_display_names(counterpart_ids)
-
-    # Single batched query for last message of all conversations (eliminates N+1!)
     claim_ids = list(conv_claims.keys())
-    last_msg_map: dict[str, dict] = {}
-    if claim_ids:
-        msgs_resp = (
-            admin_client.table(Tables.MESSAGES)
-            .select("claim_id, body, created_at")
-            .in_("claim_id", claim_ids)
-            .order("created_at", desc=True)
-            .limit(max(50, len(claim_ids) * 5))
-            .execute()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_names = pool.submit(_get_display_names, counterpart_ids)
+        f_msgs = (
+            pool.submit(
+                lambda: admin_client.table(Tables.MESSAGES)
+                .select("claim_id, body, created_at")
+                .in_("claim_id", claim_ids)
+                .order("created_at", desc=True)
+                .limit(max(50, len(claim_ids) * 5))
+                .execute()
+                .data
+                or []
+            )
+            if claim_ids
+            else None
         )
-        for m in msgs_resp.data or []:
-            cid = str(m["claim_id"])
-            if cid not in last_msg_map:
-                last_msg_map[cid] = m
+        name_map = f_names.result()
+        msgs_data = f_msgs.result() if f_msgs else []
+
+    last_msg_map: dict[str, dict] = {}
+    for m in msgs_data:
+        cid = str(m["claim_id"])
+        if cid not in last_msg_map:
+            last_msg_map[cid] = m
 
     summaries: list[ConversationSummary] = []
     for c in conv_claims.values():

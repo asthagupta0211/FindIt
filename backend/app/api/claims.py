@@ -1,5 +1,6 @@
 """Claims and ownership verification API routes (aligned with live Supabase DB)."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -182,19 +183,28 @@ async def list_my_claims(
     admin_client = get_supabase_admin_client()
     user_id = str(current_user["id"])
 
-    submitted_resp = (
-        admin_client.table(Tables.CLAIMS)
-        .select("*")
-        .eq("claimant_id", user_id)
-        .order("created_at", desc=True)
-        .execute()
-    )
-    my_found = (
-        admin_client.table(Tables.FOUND_ITEMS).select("id").eq("finder_id", user_id).execute()
-    )
-    found_ids = [str(f["id"]) for f in (my_found.data or [])]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_sub = pool.submit(
+            lambda: admin_client.table(Tables.CLAIMS)
+            .select("*")
+            .eq("claimant_id", user_id)
+            .order("created_at", desc=True)
+            .execute()
+            .data
+            or []
+        )
+        f_found = pool.submit(
+            lambda: admin_client.table(Tables.FOUND_ITEMS)
+            .select("id")
+            .eq("finder_id", user_id)
+            .execute()
+            .data
+            or []
+        )
+        submitted_rows = f_sub.result()
+        found_ids = [str(f["id"]) for f in f_found.result()]
 
-    claim_map = {str(c["id"]): c for c in (submitted_resp.data or [])}
+    claim_map = {str(c["id"]): c for c in submitted_rows}
     if found_ids:
         incoming_resp = (
             admin_client.table(Tables.CLAIMS)
@@ -213,36 +223,47 @@ async def list_my_claims(
         return []
 
     all_found_ids = list({str(c["found_item_id"]) for c in sorted_claims})
-    titles_resp = (
-        admin_client.table(Tables.FOUND_ITEMS)
-        .select("id, title")
-        .in_("id", all_found_ids)
-        .execute()
-    )
-    found_titles = {str(r["id"]): r["title"] for r in (titles_resp.data or [])}
-
     claimant_found_ids = list(
         {str(c["found_item_id"]) for c in sorted_claims if str(c["claimant_id"]) == user_id}
     )
-    questions_map: dict[str, list[VerificationQuestionPrompt]] = {}
-    if claimant_found_ids:
-        q_resp = (
-            admin_client.table(Tables.ITEM_PRIVATE_DETAILS)
-            .select("id, found_item_id, prompt_label, created_at")
-            .in_("found_item_id", claimant_found_ids)
-            .eq("is_required", True)
-            .order("created_at", desc=False)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_titles = pool.submit(
+            lambda: admin_client.table(Tables.FOUND_ITEMS)
+            .select("id, title")
+            .in_("id", all_found_ids)
             .execute()
+            .data
+            or []
         )
-        counts: dict[str, int] = {}
-        for q in q_resp.data or []:
-            fid = str(q["found_item_id"])
-            counts[fid] = counts.get(fid, 0) + 1
-            questions_map.setdefault(fid, []).append(
-                VerificationQuestionPrompt(
-                    id=q["id"], prompt=q["prompt_label"], question_order=counts[fid]
-                )
+        f_qs = (
+            pool.submit(
+                lambda: admin_client.table(Tables.ITEM_PRIVATE_DETAILS)
+                .select("id, found_item_id, prompt_label, created_at")
+                .in_("found_item_id", claimant_found_ids)
+                .eq("is_required", True)
+                .order("created_at", desc=False)
+                .execute()
+                .data
+                or []
             )
+            if claimant_found_ids
+            else None
+        )
+        titles_rows = f_titles.result()
+        q_rows = f_qs.result() if f_qs else []
+
+    found_titles = {str(r["id"]): r["title"] for r in titles_rows}
+    questions_map: dict[str, list[VerificationQuestionPrompt]] = {}
+    counts: dict[str, int] = {}
+    for q in q_rows:
+        fid = str(q["found_item_id"])
+        counts[fid] = counts.get(fid, 0) + 1
+        questions_map.setdefault(fid, []).append(
+            VerificationQuestionPrompt(
+                id=q["id"], prompt=q["prompt_label"], question_order=counts[fid]
+            )
+        )
 
     return [
         _hydrate_claim(

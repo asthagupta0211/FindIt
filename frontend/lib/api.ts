@@ -434,6 +434,25 @@ export function invalidateCachedData(keys: string[]): void {
   }
 }
 
+const _PREFETCHED_AT = new Map<string, number>();
+
+export function prefetchCachedEndpoint(path: string, cacheKey: string, ttlMs = 20_000): void {
+  if (typeof window === "undefined") return;
+  const token = window.localStorage.getItem("findit_access_token");
+  if (!token) return;
+  const now = Date.now();
+  const last = _PREFETCHED_AT.get(cacheKey) ?? 0;
+  if (now - last < ttlMs) return;
+  _PREFETCHED_AT.set(cacheKey, now);
+  void apiFetch(path)
+    .then((data) => {
+      setCachedData(cacheKey, data);
+    })
+    .catch(() => {
+      _PREFETCHED_AT.delete(cacheKey);
+    });
+}
+
 const _IN_FLIGHT_GET = new Map<string, Promise<unknown>>();
 
 export async function apiFetch<T>(

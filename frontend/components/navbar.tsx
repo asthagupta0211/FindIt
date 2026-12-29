@@ -5,6 +5,15 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Bell, LogOut, Menu, SearchCheck, X } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
+import { prefetchCachedEndpoint } from "@/lib/api";
+
+const PREFETCH_MAP: Record<string, { path: string; cacheKey: string }> = {
+  "/dashboard": { path: "/items/mine", cacheKey: "my_items" },
+  "/matches": { path: "/matches/my", cacheKey: "my_matches" },
+  "/claims": { path: "/claims/my", cacheKey: "my_claims" },
+  "/messages": { path: "/notifications/conversations", cacheKey: "convs" },
+  "/admin": { path: "/admin/bootstrap", cacheKey: "admin_bootstrap" },
+};
 
 const studentNavLinks = [
   { href: "/dashboard", label: "Dashboard" },
@@ -114,12 +123,19 @@ export function Navbar() {
 
             {allNavLinks.map((item) => {
               const isActive = activeHref === item.href;
+              const prefetch = PREFETCH_MAP[item.href];
               return (
                 <Link
                   key={item.href}
                   href={item.href}
                   ref={(el) => {
                     linkRefs.current[item.href] = el;
+                  }}
+                  onMouseEnter={() => {
+                    if (prefetch) prefetchCachedEndpoint(prefetch.path, prefetch.cacheKey);
+                  }}
+                  onFocus={() => {
+                    if (prefetch) prefetchCachedEndpoint(prefetch.path, prefetch.cacheKey);
                   }}
                   aria-current={isActive ? "page" : undefined}
                   className={`relative z-10 rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors duration-200 ${

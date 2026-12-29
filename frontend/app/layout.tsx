@@ -30,6 +30,10 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className={inter.variable}>
+      <head>
+        <link rel="preconnect" href="https://findit-9knj.onrender.com" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://findit-9knj.onrender.com" />
+      </head>
       <body className={`${inter.className} min-h-screen antialiased`}>
         <AmbientBackground />
         <div className="relative z-10 flex min-h-screen flex-col">

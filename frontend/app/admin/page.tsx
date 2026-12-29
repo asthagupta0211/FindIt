@@ -123,6 +123,8 @@ export default function AdminPage() {
     setError(null);
     setNotice(null);
     setBusyId(claimId);
+    const prevQueue = queue;
+    setQueue((curr) => curr.filter((c) => c.id !== claimId));
     try {
       await apiFetch(`/admin/claims/${claimId}/decision`, {
         method: "POST",
@@ -137,8 +139,9 @@ export default function AdminPage() {
         return next;
       });
       setNotice(`Claim ${decision} and recorded in audit log.`);
-      await loadAdminData();
+      void loadAdminData();
     } catch (err) {
+      setQueue(prevQueue);
       setError(err instanceof ApiError ? err.message : "Could not update claim.");
     } finally {
       setBusyId(null);
@@ -153,17 +156,34 @@ export default function AdminPage() {
     setError(null);
     setNotice(null);
     setBusyId(targetUser.id);
+    const resolvedCollegeId =
+      nextCollegeId !== undefined ? nextCollegeId : (targetUser.college_id ?? null);
+    const prevUsers = users;
+    setUsers((curr) =>
+      curr.map((u) =>
+        u.id === targetUser.id
+          ? {
+              ...u,
+              role: nextRole,
+              college_id: resolvedCollegeId,
+              college_name:
+                colleges.find((c) => c.id === resolvedCollegeId)?.name ?? u.college_name,
+            }
+          : u
+      )
+    );
     try {
       await apiFetch(`/admin/users/${targetUser.id}/role`, {
         method: "PATCH",
         body: JSON.stringify({
           role: nextRole,
-          college_id: nextCollegeId !== undefined ? nextCollegeId : (targetUser.college_id ?? null),
+          college_id: resolvedCollegeId,
         }),
       });
       setNotice(`Updated permissions for ${targetUser.full_name}.`);
-      await loadAdminData();
+      void loadAdminData();
     } catch (err) {
+      setUsers(prevUsers);
       setError(err instanceof ApiError ? err.message : "Could not update user role.");
     } finally {
       setBusyId(null);
@@ -174,8 +194,12 @@ export default function AdminPage() {
     setError(null);
     setNotice(null);
     setBusyId(targetUser.id);
+    const nextSuspended = !targetUser.is_suspended;
+    const prevUsers = users;
+    setUsers((curr) =>
+      curr.map((u) => (u.id === targetUser.id ? { ...u, is_suspended: nextSuspended } : u))
+    );
     try {
-      const nextSuspended = !targetUser.is_suspended;
       await apiFetch(`/admin/users/${targetUser.id}/status`, {
         method: "PATCH",
         body: JSON.stringify({ is_suspended: nextSuspended }),
@@ -183,8 +207,9 @@ export default function AdminPage() {
       setNotice(
         `${targetUser.full_name} ${nextSuspended ? "suspended" : "reactivated"}.`
       );
-      await loadAdminData();
+      void loadAdminData();
     } catch (err) {
+      setUsers(prevUsers);
       setError(err instanceof ApiError ? err.message : "Could not update user status.");
     } finally {
       setBusyId(null);
@@ -195,14 +220,21 @@ export default function AdminPage() {
     setError(null);
     setNotice(null);
     setBusyId(`${item.kind}:${item.id}`);
+    const prevItems = items;
+    setItems((curr) =>
+      curr.map((x) =>
+        x.kind === item.kind && x.id === item.id ? { ...x, status: nextStatus } : x
+      )
+    );
     try {
       await apiFetch(`/admin/items/${item.kind}/${item.id}/status`, {
         method: "PATCH",
         body: JSON.stringify({ status: nextStatus }),
       });
       setNotice(`Updated "${item.title}" to ${nextStatus.replace("_", " ")}.`);
-      await loadAdminData();
+      void loadAdminData();
     } catch (err) {
+      setItems(prevItems);
       setError(err instanceof ApiError ? err.message : "Could not update item status.");
     } finally {
       setBusyId(null);
@@ -250,12 +282,17 @@ export default function AdminPage() {
 
   async function toggleCollege(collegeId: string, nextActive: boolean) {
     setError(null);
+    const prev = colleges;
+    setColleges((curr) =>
+      curr.map((c) => (c.id === collegeId ? { ...c, is_active: nextActive } : c))
+    );
     try {
       await apiFetch(`/admin/colleges/${collegeId}/status?is_active=${nextActive}`, {
         method: "PATCH",
       });
-      await loadAdminData();
+      void loadAdminData();
     } catch (err) {
+      setColleges(prev);
       setError(err instanceof ApiError ? err.message : "Could not update college.");
     }
   }

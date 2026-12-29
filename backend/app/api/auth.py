@@ -1,5 +1,7 @@
 """Authentication and college selection routes (aligned with live Supabase schema)."""
 
+import time
+
 from fastapi import APIRouter, Depends, status
 
 from app.core.exceptions import AppError, ForbiddenError
@@ -34,9 +36,24 @@ def _map_user_profile(row: dict) -> UserProfileResponse:
     )
 
 
+_COLLEGES_CACHE: tuple[float, list[CollegeSummary]] | None = None
+_COLLEGES_CACHE_TTL_SECONDS = 60.0
+
+
+def invalidate_colleges_cache() -> None:
+    """Evict cached active colleges list after super admin changes."""
+    global _COLLEGES_CACHE
+    _COLLEGES_CACHE = None
+
+
 @router.get("/colleges", response_model=list[CollegeSummary])
 async def list_active_colleges() -> list[CollegeSummary]:
-    """List active registered colleges for the registration selector."""
+    """List active registered colleges for the registration selector (cached 60s)."""
+    global _COLLEGES_CACHE
+    now = time.monotonic()
+    if _COLLEGES_CACHE and _COLLEGES_CACHE[0] > now:
+        return _COLLEGES_CACHE[1]
+
     client = get_supabase_client()
     resp = (
         client.table(Tables.COLLEGES)
@@ -59,6 +76,7 @@ async def list_active_colleges() -> list[CollegeSummary]:
                 country=row.get("country") or "IN",
             )
         )
+    _COLLEGES_CACHE = (now + _COLLEGES_CACHE_TTL_SECONDS, results)
     return results
 
 

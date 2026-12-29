@@ -6,6 +6,7 @@ Never silently substitutes Gemini models for Gemma 4.
 
 import json
 import re
+import time
 from typing import Any
 
 from fastapi import status
@@ -160,19 +161,54 @@ def analyze_item_image_with_gemma(image_bytes: bytes, content_type: str) -> Extr
             "The 'google-genai' package is not installed. Run 'pip install -r requirements.txt' in backend/.",
         ) from exc
 
-    try:
-        client = genai.Client(api_key=settings.google_api_key)
-        response = client.models.generate_content(
-            model=model_name,
-            contents=[
-                types.Part.from_bytes(data=image_bytes, mime_type=content_type),
-                _ANALYSIS_PROMPT,
-            ],
-            config=types.GenerateContentConfig(temperature=0.1),
-        )
-    except Exception as exc:
-        logger.error("Gemma 4 API call failed for model '%s': %s", model_name, exc)
+    # Try configured Gemma 4 model with short retry on transient 503, then alternate Gemma 4 model (NEVER Gemini!)
+    candidate_models = [model_name]
+    for alt in ("gemma-4-26b-a4b-it", "gemma-4-31b-it"):
+        if alt not in candidate_models:
+            candidate_models.append(alt)
+
+    client = genai.Client(api_key=settings.google_api_key)
+    response = None
+    used_model = model_name
+    last_exc: Exception | None = None
+
+    for candidate in candidate_models:
+        for attempt in range(2):
+            try:
+                response = client.models.generate_content(
+                    model=candidate,
+                    contents=[
+                        types.Part.from_bytes(data=image_bytes, mime_type=content_type),
+                        _ANALYSIS_PROMPT,
+                    ],
+                    config=types.GenerateContentConfig(temperature=0.1),
+                )
+                used_model = candidate
+                break
+            except Exception as exc:
+                last_exc = exc
+                err_lower = str(exc).lower()
+                is_transient = "503" in err_lower or "unavailable" in err_lower or "high demand" in err_lower
+                logger.warning(
+                    "Gemma 4 call failed (model=%s, attempt=%d): %s", candidate, attempt + 1, exc
+                )
+                if is_transient and attempt == 0:
+                    time.sleep(1.2)
+                    continue
+                break
+        if response is not None:
+            break
+
+    if response is None:
+        exc = last_exc or RuntimeError("Unknown Gemma 4 error")
         error_text = str(exc).lower()
+        if "503" in error_text or "unavailable" in error_text or "high demand" in error_text:
+            raise AppError(
+                "Google Gemma 4 is temporarily busy (high demand, HTTP 503). "
+                "Please click 'Analyze with Gemma 4' again in a few seconds, or fill in the fields manually to publish right away.",
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                code="gemma_overloaded",
+            ) from exc
         if "not found" in error_text or "unsupported" in error_text or "404" in error_text:
             raise AppError(
                 f"The configured Gemma 4 model '{model_name}' is not available on this API endpoint. "
@@ -204,4 +240,4 @@ def analyze_item_image_with_gemma(image_bytes: bytes, content_type: str) -> Extr
             code="gemma_invalid_json",
         ) from exc
 
-    return _normalize_attributes(parsed, model_name=model_name)
+    return _normalize_attributes(parsed, model_name=used_model)

@@ -61,3 +61,14 @@ class VerificationAttemptResult(BaseModel):
     max_attempts: int
     cooldown_until: Optional[datetime] = None
     message: str
+
+
+class HandoverCodeResponse(BaseModel):
+    claim_id: UUID
+    code: str
+    qr_payload: str
+    expires_note: str = "Valid until the item is marked returned."
+
+
+class ConfirmHandoverRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=12)

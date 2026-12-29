@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { CheckCircle2, Loader2, Lock, MessageSquareLock, ShieldAlert } from "lucide-react";
+import QRCode from "react-qr-code";
+import { CheckCircle2, Loader2, Lock, MessageSquareLock, QrCode, ShieldAlert } from "lucide-react";
 import {
   apiFetch,
   ApiError,
   type ClaimRecord,
+  type HandoverCodeResponse,
   type VerificationAttemptResult,
 } from "@/lib/api";
 import { useAuth } from "@/hooks/use-auth";
@@ -24,6 +26,9 @@ function ClaimsContent() {
   const [creating, setCreating] = useState(false);
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, Record<string, string>>>({});
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [handoverCodes, setHandoverCodes] = useState<Record<string, HandoverCodeResponse>>({});
+  const [confirmInputs, setConfirmInputs] = useState<Record<string, string>>({});
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [resultBanner, setResultBanner] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -117,6 +122,39 @@ function ClaimsContent() {
       await loadClaims();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not update item status.");
+    }
+  }
+
+  async function handleShowHandoverCode(claimId: string) {
+    setError(null);
+    try {
+      const code = await apiFetch<HandoverCodeResponse>(`/claims/${claimId}/handover-code`);
+      setHandoverCodes((prev) => ({ ...prev, [claimId]: code }));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not load pickup QR code.");
+    }
+  }
+
+  async function handleConfirmHandover(claimId: string) {
+    const code = (confirmInputs[claimId] ?? "").trim();
+    if (!code) {
+      setError("Enter the 6-digit pickup code shown by the verified owner.");
+      return;
+    }
+    setConfirmingId(claimId);
+    setError(null);
+    setResultBanner(null);
+    try {
+      await apiFetch(`/claims/${claimId}/confirm-handover`, {
+        method: "POST",
+        body: JSON.stringify({ code }),
+      });
+      setResultBanner("Handover QR code verified — item return officially completed!");
+      await loadClaims();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Invalid pickup code.");
+    } finally {
+      setConfirmingId(null);
     }
   }
 
@@ -224,7 +262,17 @@ function ClaimsContent() {
                         <MessageSquareLock className="h-3.5 w-3.5" />
                         Open messages
                       </Link>
-                      {claim.status !== "completed" && (
+                      {claim.status === "verified" && isClaimant && (
+                        <button
+                          type="button"
+                          onClick={() => handleShowHandoverCode(claim.id)}
+                          className="btn-outline-glass inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold"
+                        >
+                          <QrCode className="h-3.5 w-3.5" />
+                          Pickup QR
+                        </button>
+                      )}
+                      {claim.status !== "completed" && !isClaimant && (
                         <button
                           type="button"
                           onClick={() => handleMarkReturned(claim.id)}
@@ -237,6 +285,54 @@ function ClaimsContent() {
                     </div>
                   )}
                 </div>
+
+                {claim.status === "verified" && isClaimant && handoverCodes[claim.id] && (
+                  <div className="mt-4 flex flex-col items-center gap-4 rounded-2xl border border-white/15 bg-black/40 p-5 sm:flex-row">
+                    <div className="rounded-xl bg-white p-3">
+                      <QRCode value={handoverCodes[claim.id].qr_payload} size={112} />
+                    </div>
+                    <div className="text-center sm:text-left">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                        Zero-Trust Pickup Handover Code
+                      </p>
+                      <p className="mt-1 font-mono text-3xl font-bold tracking-[0.25em] text-white">
+                        {handoverCodes[claim.id].code}
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-400">
+                        Show this QR or 6-digit code to the finder when collecting your item.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {claim.status === "verified" && !isClaimant && (
+                  <div className="mt-4 rounded-2xl border border-white/15 bg-black/35 p-4">
+                    <p className="text-xs font-semibold text-zinc-200">
+                      Verify owner&rsquo;s pickup code to complete return
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <input
+                        type="text"
+                        maxLength={64}
+                        value={confirmInputs[claim.id] ?? ""}
+                        onChange={(e) =>
+                          setConfirmInputs((prev) => ({ ...prev, [claim.id]: e.target.value }))
+                        }
+                        placeholder="Enter 6-digit code or scanned QR payload"
+                        className="form-input min-w-[200px] flex-1 px-3 py-2 font-mono text-sm"
+                      />
+                      <button
+                        type="button"
+                        disabled={confirmingId === claim.id}
+                        onClick={() => handleConfirmHandover(claim.id)}
+                        className="btn-gradient inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold"
+                      >
+                        {confirmingId === claim.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        Confirm handover
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {claim.cooldown_until && new Date(claim.cooldown_until) > new Date() && (
                   <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">

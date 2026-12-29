@@ -1,5 +1,7 @@
 """Claims and ownership verification API routes (aligned with live Supabase DB)."""
 
+import hashlib
+import hmac
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -13,6 +15,8 @@ from app.database.supabase import get_supabase_admin_client
 from app.schemas.claims import (
     ClaimCreateRequest,
     ClaimResponse,
+    ConfirmHandoverRequest,
+    HandoverCodeResponse,
     VerificationAttemptResult,
     VerificationQuestionPrompt,
     VerifyClaimRequest,
@@ -277,3 +281,141 @@ async def mark_item_returned(
                 metadata={"claim_id": str(claim_id)},
             )
     return {"claim_id": str(claim_id), "item_status": ItemStatus.RETURNED.value}
+
+
+def _derive_handover_code(claim_id: str, found_item_id: str, verified_at: str | None) -> str:
+    """Derive a deterministic 6-digit zero-trust pickup code bound to claim verification."""
+    settings = get_settings()
+    msg = f"handover:{claim_id}:{found_item_id}:{verified_at or 'manual'}".encode("utf-8")
+    digest = hmac.new(settings.secret_key.encode("utf-8"), msg, hashlib.sha256).digest()
+    num = int.from_bytes(digest[:4], "big") % 1_000_000
+    return f"{num:06d}"
+
+
+@router.get("/{claim_id}/handover-code", response_model=HandoverCodeResponse)
+async def get_handover_code(
+    claim_id: UUID,
+    current_user: dict = Depends(get_current_user),
+) -> HandoverCodeResponse:
+    """Return the one-time 6-digit / QR handover code strictly to the verified claimant."""
+    admin_client = get_supabase_admin_client()
+    claim_resp = (
+        admin_client.table(Tables.CLAIMS)
+        .select("id, found_item_id, claimant_id, status, verified_at")
+        .eq("id", str(claim_id))
+        .maybe_single()
+        .execute()
+    )
+    claim = claim_resp.data if claim_resp else None
+    if not claim:
+        raise AppError("Claim not found.", status_code=status.HTTP_404_NOT_FOUND)
+    if str(claim["claimant_id"]) != str(current_user["id"]):
+        raise ForbiddenError("Only the verified owner can view the pickup handover code.")
+    if claim["status"] != ClaimStatus.VERIFIED.value:
+        raise AppError(
+            "Handover code is only available while a claim is verified and awaiting pickup.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    code = _derive_handover_code(
+        str(claim["id"]), str(claim["found_item_id"]), claim.get("verified_at")
+    )
+    return HandoverCodeResponse(
+        claim_id=claim_id,
+        code=code,
+        qr_payload=f"FINDIT-HANDOVER:{claim_id}:{code}",
+    )
+
+
+@router.post("/{claim_id}/confirm-handover")
+async def confirm_handover(
+    claim_id: UUID,
+    payload: ConfirmHandoverRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict[str, str]:
+    """Allow the finder (or admin) to verify the owner's 6-digit handover code and complete return."""
+    admin_client = get_supabase_admin_client()
+    claim_resp = (
+        admin_client.table(Tables.CLAIMS)
+        .select("id, college_id, found_item_id, claimant_id, status, verified_at")
+        .eq("id", str(claim_id))
+        .maybe_single()
+        .execute()
+    )
+    claim = claim_resp.data if claim_resp else None
+    if not claim:
+        raise AppError("Claim not found.", status_code=status.HTTP_404_NOT_FOUND)
+    if claim["status"] != ClaimStatus.VERIFIED.value:
+        raise AppError(
+            "Only a verified claim awaiting pickup can confirm handover.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    found_resp = (
+        admin_client.table(Tables.FOUND_ITEMS)
+        .select("finder_id")
+        .eq("id", claim["found_item_id"])
+        .maybe_single()
+        .execute()
+    )
+    finder_id = str(found_resp.data["finder_id"]) if (found_resp and found_resp.data) else ""
+    uid = str(current_user["id"])
+    role = current_user.get("role")
+    is_admin = role == UserRole.SUPER_ADMIN.value or (
+        role == UserRole.COLLEGE_ADMIN.value
+        and str(current_user.get("college_id")) == str(claim["college_id"])
+    )
+    if uid != finder_id and not is_admin:
+        raise ForbiddenError("Only the finder or a campus administrator can confirm the handover code.")
+
+    expected = _derive_handover_code(
+        str(claim["id"]), str(claim["found_item_id"]), claim.get("verified_at")
+    )
+    candidate = payload.code.strip()
+    if candidate.startswith("FINDIT-HANDOVER:"):
+        candidate = candidate.split(":")[-1].strip()
+
+    if not hmac.compare_digest(candidate, expected):
+        raise AppError(
+            "Invalid handover code. Ask the verified owner to show their current 6-digit pickup code.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="invalid_handover_code",
+        )
+
+    admin_client.table(Tables.FOUND_ITEMS).update(
+        {"status": ItemStatus.RETURNED.value}
+    ).eq("id", claim["found_item_id"]).execute()
+
+    admin_client.table(Tables.CLAIMS).update(
+        {
+            "status": ClaimStatus.COMPLETED.value,
+            "completed_at": datetime.now(timezone.utc).isoformat(),
+        }
+    ).eq("id", str(claim_id)).execute()
+
+    try:
+        admin_client.table(Tables.AUDIT_LOGS).insert(
+            {
+                "college_id": claim["college_id"],
+                "actor_id": uid,
+                "action": "handover_verified_qr",
+                "target_table": "claims",
+                "target_id": str(claim_id),
+                "details": {"found_item_id": str(claim["found_item_id"])},
+            }
+        ).execute()
+    except Exception:
+        pass
+
+    for recipient in {finder_id, str(claim["claimant_id"])}:
+        if recipient:
+            create_notification(
+                user_id=recipient,
+                college_id=str(claim["college_id"]),
+                notification_type="item_returned",
+                title="Handover verified — item returned!",
+                body="Pickup code matched and the item return is officially completed.",
+                metadata={"claim_id": str(claim_id)},
+            )
+
+    return {"claim_id": str(claim_id), "status": ClaimStatus.COMPLETED.value, "item_status": ItemStatus.RETURNED.value}

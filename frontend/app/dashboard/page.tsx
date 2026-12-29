@@ -11,7 +11,8 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import { apiFetch, type MyItemsResponse } from "@/lib/api";
+import { apiFetch, type FoundItem, type LostItem, type MyItemsResponse } from "@/lib/api";
+import { CampusHeatmap } from "@/components/campus-zone-map";
 import { useAuth } from "@/hooks/use-auth";
 
 const ROLE_LABELS = {
@@ -56,14 +57,23 @@ const quickActions = [
 export default function DashboardPage() {
   const { user, loading } = useAuth();
   const [items, setItems] = useState<MyItemsResponse | null>(null);
+  const [campusFound, setCampusFound] = useState<FoundItem[]>([]);
+  const [campusLost, setCampusLost] = useState<LostItem[]>([]);
   const [itemsError, setItemsError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) return;
     let active = true;
-    apiFetch<MyItemsResponse>("/items/mine")
-      .then((data) => {
-        if (active) setItems(data);
+    Promise.all([
+      apiFetch<MyItemsResponse>("/items/mine"),
+      apiFetch<FoundItem[]>("/items/found?limit=100").catch(() => []),
+      apiFetch<LostItem[]>("/items/lost?limit=100").catch(() => []),
+    ])
+      .then(([mine, foundList, lostList]) => {
+        if (!active) return;
+        setItems(mine);
+        setCampusFound(foundList);
+        setCampusLost(lostList);
       })
       .catch(() => {
         if (active) setItemsError("Could not load your reported items yet.");
@@ -153,6 +163,11 @@ export default function DashboardPage() {
       </section>
 
       {itemsError && <p className="text-sm text-amber-300">{itemsError}</p>}
+
+      <CampusHeatmap
+        foundLocations={campusFound.map((f) => f.found_location)}
+        lostLocations={campusLost.map((l) => l.last_known_location)}
+      />
 
       <section className="grid gap-4 md:grid-cols-2">
         <div className="glass-card rounded-2xl p-6">

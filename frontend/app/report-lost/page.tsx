@@ -8,6 +8,7 @@ import { z } from "zod";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { apiFetch, ApiError, ITEM_CATEGORIES, type LostItem } from "@/lib/api";
 import { ItemImageUpload } from "@/components/item-image-upload";
+import { CampusZonePicker } from "@/components/campus-zone-map";
 import { useAuth } from "@/hooks/use-auth";
 
 const lostItemSchema = z.object({
@@ -35,6 +36,8 @@ export default function ReportLostPage() {
     register,
     handleSubmit,
     reset,
+    setValue,
+    watch,
     formState: { errors, isSubmitting },
   } = useForm<LostItemFormValues>({
     resolver: zodResolver(lostItemSchema),
@@ -43,6 +46,8 @@ export default function ReportLostPage() {
       estimated_value_tier: "standard",
     },
   });
+
+  const currentLostLocation = watch("last_known_location");
 
   async function onSubmit(values: LostItemFormValues) {
     setServerError(null);
@@ -178,6 +183,12 @@ export default function ReportLostPage() {
             <label htmlFor="last_known_location" className="mb-1.5 block text-xs font-medium text-zinc-300">
               Last known campus location *
             </label>
+            <div className="mb-2">
+              <CampusZonePicker
+                selected={currentLostLocation}
+                onSelect={(zone) => setValue("last_known_location", zone, { shouldValidate: true })}
+              />
+            </div>
             <input id="last_known_location" type="text" {...register("last_known_location")} placeholder="e.g., Engineering Block Canteen" className="form-input px-3.5 py-2.5 text-sm" />
             {errors.last_known_location && <p className="mt-1 text-xs text-red-300">{errors.last_known_location.message}</p>}
           </div>

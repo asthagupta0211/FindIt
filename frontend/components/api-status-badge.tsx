@@ -49,7 +49,7 @@ export function ApiStatusBadge() {
     return (
       <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/[0.07] px-3 py-1 text-xs font-medium text-zinc-200">
         <span className="h-2 w-2 rounded-full bg-zinc-400" />
-        Backend API offline (start port 8000)
+        Backend API unreachable
       </div>
     );
   }

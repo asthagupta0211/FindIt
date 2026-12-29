@@ -6,6 +6,8 @@ import { AlertCircle, Loader2, SearchCheck, Sparkles, X } from "lucide-react";
 import {
   apiFetch,
   ApiError,
+  getCachedData,
+  setCachedData,
   type MatchCandidate,
   type MyItemsResponse,
   type RunMatchingResponse,
@@ -40,7 +42,11 @@ export default function MatchesPage() {
   const [error, setError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const cachedItems = getCachedData<MyItemsResponse>("my_items");
+    const cachedMatches = getCachedData<MatchCandidate[]>("my_matches");
+    if (cachedItems) setMyItems(cachedItems);
+    if (cachedMatches) setMatches(cachedMatches);
+    setLoading(!(cachedItems || cachedMatches));
     setError(null);
     try {
       const [itemsResp, matchesResp] = await Promise.all([
@@ -49,6 +55,8 @@ export default function MatchesPage() {
       ]);
       setMyItems(itemsResp);
       setMatches(matchesResp);
+      setCachedData("my_items", itemsResp);
+      setCachedData("my_matches", matchesResp);
     } catch (err) {
       setError(
         err instanceof ApiError

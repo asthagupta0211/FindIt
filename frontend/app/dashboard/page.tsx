@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { LogOut, MapPin, MessageSquareLock, ShieldCheck, Sparkles, Camera, FileSearch, Loader2 } from "lucide-react";
-import { apiFetch, type MyItemsResponse } from "@/lib/api";
+import { apiFetch, getCachedData, setCachedData, type MyItemsResponse } from "@/lib/api";
 import { useAuth } from "@/hooks/use-auth";
 
 const ROLE_LABELS = {
@@ -53,12 +53,17 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!user) return;
     let active = true;
+    const cached = getCachedData<MyItemsResponse>("my_items");
+    if (cached) setItems(cached);
     apiFetch<MyItemsResponse>("/items/mine")
       .then((data) => {
-        if (active) setItems(data);
+        if (active) {
+          setItems(data);
+          setCachedData("my_items", data);
+        }
       })
       .catch(() => {
-        if (active) setItemsError("Could not load your reported items yet.");
+        if (active && !cached) setItemsError("Could not load your reported items yet.");
       });
     return () => {
       active = false;

@@ -359,6 +359,26 @@ export class ApiError extends Error {
   }
 }
 
+export function getCachedData<T>(key: string): T | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(`findit_cache:${key}`);
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedData<T>(key: string, value: T): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(`findit_cache:${key}`, JSON.stringify(value));
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit = {}

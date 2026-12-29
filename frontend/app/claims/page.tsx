@@ -7,6 +7,8 @@ import { CheckCircle2, Loader2, Lock, MessageSquareLock, ShieldAlert } from "luc
 import {
   apiFetch,
   ApiError,
+  getCachedData,
+  setCachedData,
   type ClaimRecord,
   type VerificationAttemptResult,
 } from "@/lib/api";
@@ -28,11 +30,18 @@ function ClaimsContent() {
   const [error, setError] = useState<string | null>(null);
 
   const loadClaims = useCallback(async () => {
-    setLoading(true);
+    const cached = getCachedData<ClaimRecord[]>("my_claims");
+    if (cached) {
+      setClaims(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
       const data = await apiFetch<ClaimRecord[]>("/claims/my");
       setClaims(data);
+      setCachedData("my_claims", data);
     } catch (err) {
       setError(
         err instanceof ApiError

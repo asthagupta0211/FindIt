@@ -44,6 +44,11 @@ export function useAuth() {
     if (typeof window !== "undefined") {
       window.localStorage.removeItem("findit_access_token");
       window.localStorage.removeItem("findit_refresh_token");
+      try {
+        window.sessionStorage.clear();
+      } catch {
+        // ignore
+      }
       window.dispatchEvent(new Event("findit-auth-changed"));
     }
     setUser(null);

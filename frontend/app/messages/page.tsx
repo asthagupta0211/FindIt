@@ -7,6 +7,8 @@ import { Bell, CheckCheck, CheckCircle2, Loader2, MessageSquareLock, Send } from
 import {
   apiFetch,
   ApiError,
+  getCachedData,
+  setCachedData,
   type ConversationSummary,
   type MessageRecord,
   type NotificationItem,
@@ -31,7 +33,17 @@ function MessagesContent() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadInbox = useCallback(async () => {
-    setLoading(true);
+    const cachedConvs = getCachedData<ConversationSummary[]>("convs");
+    const cachedNotifs = getCachedData<NotificationItem[]>("notifs");
+    if (cachedConvs) {
+      setConversations(cachedConvs);
+      if (!activeClaimId && cachedConvs.length > 0) setActiveClaimId(cachedConvs[0].claim_id);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+    if (cachedNotifs) setNotifications(cachedNotifs);
+
     setError(null);
     try {
       const [convs, notifs] = await Promise.all([
@@ -40,6 +52,8 @@ function MessagesContent() {
       ]);
       setConversations(convs);
       setNotifications(notifs);
+      setCachedData("convs", convs);
+      setCachedData("notifs", notifs);
       if (!activeClaimId && convs.length > 0) setActiveClaimId(convs[0].claim_id);
     } catch (err) {
       setError(
@@ -53,11 +67,14 @@ function MessagesContent() {
   }, [activeClaimId]);
 
   const loadThread = useCallback(async (claimId: string) => {
+    const cachedMsgs = getCachedData<MessageRecord[]>(`msgs:${claimId}`);
+    if (cachedMsgs) setMessages(cachedMsgs);
     try {
       const msgs = await apiFetch<MessageRecord[]>(
         `/notifications/conversations/${claimId}/messages`
       );
       setMessages(msgs);
+      setCachedData(`msgs:${claimId}`, msgs);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not load messages.");
     }
@@ -74,17 +91,38 @@ function MessagesContent() {
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
-    if (!activeClaimId || !draft.trim()) return;
+    if (!activeClaimId || !draft.trim() || !user) return;
+    const text = draft.trim();
+    const tempId = `temp-${Date.now()}`;
+    const optimistic: MessageRecord = {
+      id: tempId,
+      claim_id: activeClaimId,
+      sender_id: user.id,
+      sender_name: user.full_name,
+      is_mine: true,
+      body: text,
+      is_read: false,
+      created_at: new Date().toISOString(),
+    };
+
+    // Show message instantly (optimistic UI)
+    setMessages((prev) => [...prev, optimistic]);
+    setDraft("");
     setSending(true);
     setError(null);
     try {
       const created = await apiFetch<MessageRecord>(
         `/notifications/conversations/${activeClaimId}/messages`,
-        { method: "POST", body: JSON.stringify({ body: draft.trim() }) }
+        { method: "POST", body: JSON.stringify({ body: text }) }
       );
-      setMessages((prev) => [...prev, created]);
-      setDraft("");
+      setMessages((prev) => {
+        const next = prev.map((m) => (m.id === tempId ? created : m));
+        setCachedData(`msgs:${activeClaimId}`, next);
+        return next;
+      });
     } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      setDraft(text);
       setError(err instanceof ApiError ? err.message : "Could not send message.");
     } finally {
       setSending(false);

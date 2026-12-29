@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
 
     # CORS
-    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000,https://findit-campus-eov.pages.dev"
 
     # Supabase (supports both legacy anon/service_role and new publishable/secret key names)
     supabase_url: str = Field(default="", description="Supabase project URL")
@@ -64,7 +64,12 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> List[str]:
-        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        origins = [o.strip().rstrip("/") for o in self.cors_origins.split(",") if o.strip()]
+        # Always allow the deployed FindIt Cloudflare Pages frontend
+        deployed = "https://findit-campus-eov.pages.dev"
+        if deployed not in origins:
+            origins.append(deployed)
+        return origins
 
     @property
     def allowed_image_type_list(self) -> List[str]:

@@ -2,12 +2,136 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --background: #09090b;
+  --foreground: #fafafa;
+  --card: rgba(17, 17, 20, 0.88);
+  --card-solid: #111114;
+  --card-border: rgba(255, 255, 255, 0.08);
+  --muted: #a1a1aa;
+  --primary: #fafafa;
+  --accent: #d4d4d8;
+}
+
 @layer base {
-  html {
+  html,
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     scroll-behavior: smooth;
   }
 
   body {
-    @apply bg-slate-50 text-slate-900 antialiased;
+    background-color: #060608;
   }
+
+  select option {
+    background-color: #141418;
+    color: #fafafa;
+  }
+
+  input[type="date"],
+  input[type="datetime-local"] {
+    color-scheme: dark;
+  }
+}
+
+.glass-card {
+  background: linear-gradient(180deg, rgba(24, 24, 27, 0.72) 0%, rgba(15, 15, 18, 0.88) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow:
+    0 24px 60px -24px rgba(0, 0, 0, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.btn-gradient {
+  background: linear-gradient(180deg, #ffffff 0%, #d4d4d8 100%);
+  color: #09090b;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.5) inset,
+    0 8px 24px -10px rgba(255, 255, 255, 0.22);
+  transition: transform 0.15s ease, filter 0.15s ease, box-shadow 0.15s ease;
+}
+
+.btn-gradient:hover:not(:disabled) {
+  filter: brightness(1.04);
+  transform: translateY(-1px);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.6) inset,
+    0 12px 28px -10px rgba(255, 255, 255, 0.28);
+}
+
+.btn-gradient:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-outline-glass {
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e4e4e7;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.btn-outline-glass:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.underline-field {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 0;
+  color: #fafafa;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.underline-field::placeholder {
+  color: #71717a;
+}
+
+.underline-field:focus {
+  border-bottom-color: #fafafa;
+}
+
+.form-input {
+  width: 100%;
+  border-radius: 0.75rem;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(9, 9, 11, 0.65);
+  color: #fafafa;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.form-input::placeholder {
+  color: #71717a;
+}
+
+.form-input:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.form-input:focus {
+  border-color: rgba(255, 255, 255, 0.45);
+  background: rgba(9, 9, 11, 0.85);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.06);
+}
+
+.underline-field:-webkit-autofill,
+.underline-field:-webkit-autofill:hover,
+.underline-field:-webkit-autofill:focus,
+.underline-field:-webkit-autofill:active {
+  -webkit-text-fill-color: #fafafa !important;
+  -webkit-box-shadow: 0 0 0 1000px transparent inset !important;
+  caret-color: #fafafa;
+  transition: background-color 9999s ease-in-out 0s;
 }

@@ -74,18 +74,18 @@ export function ItemImageUpload({
 
   return (
     <div>
-      <label className="block text-sm font-medium text-slate-700">
-        {label} {required && <span className="text-red-500">*</span>}
+      <label className="block text-xs font-medium text-zinc-300">
+        {label} {required && <span className="text-zinc-100">*</span>}
       </label>
-      <p className="mt-1 text-xs text-slate-500">{helperText}</p>
+      <p className="mt-1 text-xs text-zinc-500">{helperText}</p>
 
       {!preview ? (
-        <label className="mt-2 flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 px-6 py-8 text-center transition hover:border-brand-400 hover:bg-brand-50/30">
-          <ImagePlus className="h-8 w-8 text-slate-400" aria-hidden="true" />
-          <span className="mt-2 text-sm font-medium text-slate-700">
+        <label className="mt-2 flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-white/20 bg-black/35 px-6 py-8 text-center transition hover:border-white/40 hover:bg-white/[0.03]">
+          <ImagePlus className="h-8 w-8 text-zinc-400" aria-hidden="true" />
+          <span className="mt-2 text-sm font-medium text-zinc-200">
             Click to upload a photograph
           </span>
-          <span className="mt-1 text-xs text-slate-500">JPEG, PNG, or WebP</span>
+          <span className="mt-1 text-xs text-zinc-500">JPEG, PNG, or WebP</span>
           <input
             type="file"
             accept="image/jpeg,image/png,image/webp"
@@ -94,25 +94,25 @@ export function ItemImageUpload({
           />
         </label>
       ) : (
-        <div className="mt-2 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
+        <div className="mt-2 overflow-hidden rounded-2xl border border-white/15 bg-black/40">
           <div className="relative">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={preview}
               alt="Uploaded item preview"
-              className="h-56 w-full object-contain bg-slate-100"
+              className="h-56 w-full bg-zinc-950 object-contain"
             />
             {uploading && (
-              <div className="absolute inset-0 flex items-center justify-center bg-white/75">
-                <span className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow">
-                  <Loader2 className="h-4 w-4 animate-spin text-brand-600" />
+              <div className="absolute inset-0 flex items-center justify-center bg-black/70 backdrop-blur-sm">
+                <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-zinc-900 px-4 py-2 text-xs font-semibold text-zinc-100">
+                  <Loader2 className="h-4 w-4 animate-spin" />
                   Uploading securely…
                 </span>
               </div>
             )}
           </div>
-          <div className="flex items-center justify-between border-t border-slate-200 px-4 py-2.5 text-xs">
-            <span className="truncate text-slate-600">
+          <div className="flex items-center justify-between border-t border-white/10 px-4 py-2.5 text-xs">
+            <span className="truncate text-zinc-400">
               {uploading
                 ? "Uploading to private storage…"
                 : uploadedPath
@@ -122,7 +122,7 @@ export function ItemImageUpload({
             <button
               type="button"
               onClick={handleClear}
-              className="inline-flex items-center gap-1 font-medium text-red-600 hover:underline"
+              className="inline-flex items-center gap-1 font-medium text-red-300 hover:text-red-200"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               Remove
@@ -132,7 +132,7 @@ export function ItemImageUpload({
       )}
 
       {error && (
-        <p role="alert" className="mt-1.5 text-xs text-red-600">
+        <p role="alert" className="mt-1.5 text-xs text-red-300">
           {error}
         </p>
       )}

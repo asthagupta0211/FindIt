@@ -1,125 +1,109 @@
 import Link from "next/link";
-import {
-  Camera,
-  Lock,
-  MessageSquareLock,
-  SearchCheck,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
+import { ArrowRight, Building2, MessageSquareLock, ShieldCheck, Sparkles } from "lucide-react";
+import { ApiStatusBadge } from "@/components/api-status-badge";
 
-const FEATURES = [
+const highlights = [
   {
-    icon: Camera,
-    title: "Photo-first reporting",
+    icon: Sparkles,
+    title: "Google Gemma 4 Analysis",
     description:
-      "Finders upload a photo and Google Gemma 4 extracts structured attributes like category, colors, brand, and visible text.",
+      "Extracts category, color, brand, shape, material, and visible text automatically without inventing missing details.",
   },
   {
-    icon: SearchCheck,
-    title: "Smart campus matching",
+    icon: ShieldCheck,
+    title: "Private Ownership Verification",
     description:
-      "Lost and found items are compared strictly within your college using attributes, location, dates, and visual similarity.",
-  },
-  {
-    icon: Lock,
-    title: "Private ownership verification",
-    description:
-      "Hidden identifying details are stored separately as salted hashes and never shown publicly before verification.",
+      "Secret identifying details are stored separately as salted hashes. Claimants verify ownership before messaging unlocks.",
   },
   {
     icon: MessageSquareLock,
-    title: "Gated in-app messaging",
+    title: "Verified In-App Messaging",
     description:
-      "Contact details stay hidden. Messaging unlocks only after ownership verification or administrator approval.",
+      "Finders and owners coordinate safe campus pickup and mark items returned or received without exposing contact info.",
   },
+  {
+    icon: Building2,
+    title: "Multi-College Architecture",
+    description:
+      "Strict college-level isolation via Supabase Row Level Security so every campus operates independently on FindIt.",
+  },
+];
+
+const pillars = [
+  { label: "AI Vision", value: "Gemma 4", note: "Structured JSON extraction" },
+  { label: "Verification", value: "Salted Hash", note: "Zero plaintext secrets" },
+  { label: "Tenancy", value: "RLS Scoped", note: "Multi-college isolated" },
+  { label: "Handoff", value: "Verified Chat", note: "Returned & received tracking" },
 ];
 
 export default function HomePage() {
   return (
-    <div>
-      <section className="border-b border-slate-200 bg-white">
-        <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6 sm:py-24">
-          <div className="max-w-2xl">
-            <div className="inline-flex items-center gap-2 rounded-full bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700">
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              Powered by Google Gemma 4 &amp; Multi-College RLS
-            </div>
-            <h1 className="mt-6 text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl">
-              Return lost campus items to their rightful owners.
-            </h1>
-            <p className="mt-4 text-lg leading-7 text-slate-600">
-              FindIt uses AI-assisted attribute extraction and private ownership
-              verification so students can report found belongings, discover
-              matches, and coordinate safe handoffs without exposing personal
-              contact info.
-            </p>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <Link
-                href="/register"
-                className="rounded-xl bg-brand-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-700"
-              >
-                Create student account
-              </Link>
-              <Link
-                href="/login"
-                className="rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50"
-              >
-                Sign in
-              </Link>
-            </div>
+    <div className="space-y-6 py-4 sm:py-8">
+      <section className="glass-card relative overflow-hidden rounded-2xl p-7 sm:p-10 lg:p-12">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 left-1/2 h-56 w-[520px] -translate-x-1/2 rounded-full bg-white/[0.045] blur-3xl"
+        />
+
+        <div className="relative max-w-3xl space-y-6">
+          <ApiStatusBadge />
+
+          <h1 className="text-4xl font-bold tracking-tight text-white sm:text-5xl lg:text-6xl">
+            Report. Verify.{" "}
+            <span className="bg-gradient-to-b from-zinc-200 via-zinc-400 to-zinc-600 bg-clip-text text-transparent">
+              Recover.
+            </span>
+          </h1>
+
+          <p className="max-w-xl text-sm leading-7 text-zinc-400 sm:text-base">
+            A precision lost-and-found platform for college campuses. Powered by Google Gemma 4
+            image understanding, same-college similarity matching, and salted-hash ownership
+            verification.
+          </p>
+
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <Link
+              href="/report-found"
+              className="btn-gradient inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-sm font-semibold"
+            >
+              Report Found Item
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+            <Link
+              href="/report-lost"
+              className="btn-outline-glass rounded-lg px-5 py-2.5 text-sm font-medium"
+            >
+              Report Lost Item
+            </Link>
           </div>
         </div>
       </section>
 
-      <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-          {FEATURES.map((feature) => {
-            const Icon = feature.icon;
-            return (
-              <article
-                key={feature.title}
-                className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
-              >
-                <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
-                  <Icon className="h-5 w-5" aria-hidden="true" />
-                </span>
-                <h2 className="mt-4 text-base font-semibold text-slate-900">
-                  {feature.title}
-                </h2>
-                <p className="mt-2 text-sm leading-6 text-slate-600">
-                  {feature.description}
-                </p>
-              </article>
-            );
-          })}
-        </div>
-
-        <div className="mt-12 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3">
-              <ShieldCheck
-                className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600"
-                aria-hidden="true"
-              />
-              <div>
-                <h2 className="text-base font-semibold text-slate-900">
-                  Built for multiple colleges from day one
-                </h2>
-                <p className="mt-1 text-sm text-slate-600">
-                  Every listing, match, claim, and private image path is
-                  isolated by college ID with PostgreSQL Row Level Security.
-                </p>
-              </div>
-            </div>
-            <Link
-              href="/dashboard"
-              className="shrink-0 rounded-xl border border-slate-300 px-4 py-2 text-center text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
-            >
-              Open dashboard
-            </Link>
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {pillars.map((item) => (
+          <div key={item.label} className="glass-card rounded-xl p-5">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+              {item.label}
+            </p>
+            <p className="mt-2 text-xl font-semibold tracking-tight text-zinc-100">{item.value}</p>
+            <p className="mt-1 text-xs text-zinc-500">{item.note}</p>
           </div>
-        </div>
+        ))}
+      </section>
+
+      <section className="grid gap-3 sm:grid-cols-2">
+        {highlights.map(({ icon: Icon, title, description }) => (
+          <article
+            key={title}
+            className="glass-card rounded-xl p-6 transition hover:border-white/20"
+          >
+            <div className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-zinc-900 text-zinc-200">
+              <Icon className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <h2 className="text-sm font-semibold text-zinc-100">{title}</h2>
+            <p className="mt-1.5 text-sm leading-6 text-zinc-400">{description}</p>
+          </article>
+        ))}
       </section>
     </div>
   );

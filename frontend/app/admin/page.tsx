@@ -26,7 +26,6 @@ export default function AdminPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // New college form (super admin)
   const [collegeName, setCollegeName] = useState("");
   const [collegeSlug, setCollegeSlug] = useState("");
   const [collegeDomain, setCollegeDomain] = useState("");
@@ -61,11 +60,8 @@ export default function AdminPage() {
   }, [isSuperAdmin]);
 
   useEffect(() => {
-    if (isAdmin) {
-      loadAdminData();
-    } else if (!authLoading) {
-      setLoading(false);
-    }
+    if (isAdmin) loadAdminData();
+    else if (!authLoading) setLoading(false);
   }, [isAdmin, authLoading, loadAdminData]);
 
   async function decideClaim(claimId: string, decision: "approved" | "rejected") {
@@ -125,243 +121,199 @@ export default function AdminPage() {
 
   if (!authLoading && (!user || !isAdmin)) {
     return (
-      <section className="mx-auto max-w-xl px-4 py-16 text-center sm:px-6">
-        <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-          <Shield className="mx-auto h-10 w-10 text-slate-300" />
-          <h1 className="mt-4 text-2xl font-bold text-slate-900">
-            Administrator access required
-          </h1>
-          <p className="mt-2 text-sm text-slate-600">
-            This dashboard is restricted to college administrators and platform super
-            administrators.
-          </p>
-          <Link
-            href="/dashboard"
-            className="mt-6 inline-block rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700"
-          >
-            Back to dashboard
-          </Link>
-        </div>
+      <section className="glass-card mx-auto my-12 max-w-xl rounded-2xl p-10 text-center">
+        <Shield className="mx-auto h-10 w-10 text-zinc-600" />
+        <h1 className="mt-4 text-2xl font-bold text-white">Administrator access required</h1>
+        <p className="mt-2 text-sm text-zinc-400">
+          This dashboard is restricted to college administrators and platform super administrators.
+        </p>
+        <Link href="/dashboard" className="btn-gradient mt-6 inline-block rounded-lg px-5 py-2.5 text-sm font-semibold">
+          Back to dashboard
+        </Link>
       </section>
     );
   }
 
   return (
-    <section className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
-      <div className="space-y-8">
-        <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700">
-            <Shield className="h-3.5 w-3.5" />
-            {isSuperAdmin ? "Platform Super Admin" : "College Administrator"}
-          </span>
-          <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900">
-            Administration Console
-          </h1>
+    <div className="space-y-6">
+      <div>
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs font-semibold text-zinc-200">
+          <Shield className="h-3.5 w-3.5" />
+          {isSuperAdmin ? "Platform Super Admin" : "College Administrator"}
+        </span>
+        <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+          Administration Console
+        </h1>
+      </div>
+
+      {notice && (
+        <div role="status" className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+          {notice}
         </div>
+      )}
+      {error && (
+        <div role="alert" className="rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+          {error}
+        </div>
+      )}
 
-        {notice && (
-          <div
-            role="status"
-            className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
-          >
-            {notice}
-          </div>
-        )}
-        {error && (
-          <div
-            role="alert"
-            className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
-          >
-            {error}
-          </div>
-        )}
+      {loading ? (
+        <p className="text-sm text-zinc-500">Loading metrics…</p>
+      ) : (
+        <>
+          {stats && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              {[
+                { label: "Users", value: stats.users_count },
+                { label: "Lost items", value: stats.lost_items_count },
+                { label: "Found items", value: stats.found_items_count },
+                { label: "Claims to review", value: stats.claims_under_review_count },
+                { label: "Items returned", value: stats.returned_items_count },
+              ].map((metric) => (
+                <div key={metric.label} className="glass-card rounded-xl p-5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                    {metric.label}
+                  </p>
+                  <p className="mt-2 text-2xl font-bold text-white">{metric.value}</p>
+                </div>
+              ))}
+            </div>
+          )}
 
-        {loading ? (
-          <p className="text-sm text-slate-500">Loading metrics…</p>
-        ) : (
-          <>
-            {stats && (
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-                {[
-                  { label: "Users", value: stats.users_count },
-                  { label: "Lost items", value: stats.lost_items_count },
-                  { label: "Found items", value: stats.found_items_count },
-                  { label: "Claims to review", value: stats.claims_under_review_count },
-                  { label: "Items returned", value: stats.returned_items_count },
-                ].map((metric) => (
+          <div className="glass-card rounded-2xl p-6">
+            <h2 className="text-base font-semibold text-white">
+              Claims review queue ({queue.length})
+            </h2>
+            {queue.length === 0 ? (
+              <p className="mt-3 text-sm text-zinc-500">
+                No claims currently awaiting manual review.
+              </p>
+            ) : (
+              <div className="mt-4 divide-y divide-white/10">
+                {queue.map((claim) => (
                   <div
-                    key={metric.label}
-                    className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+                    key={claim.id}
+                    className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
                   >
-                    <p className="text-xs font-medium text-slate-500">{metric.label}</p>
-                    <p className="mt-1 text-2xl font-bold text-slate-900">
-                      {metric.value}
-                    </p>
+                    <div>
+                      <p className="text-sm font-semibold text-white">
+                        {claim.found_item_title ?? "Found item"}{" "}
+                        <span className="font-normal text-zinc-500">·</span>{" "}
+                        {claim.claimant_name ?? "Student"}
+                      </p>
+                      <p className="mt-0.5 text-xs text-zinc-400">
+                        Status: {claim.status.replace("_", " ")} · Attempts: {claim.attempt_count}
+                      </p>
+                      {claim.statement && (
+                        <p className="mt-1 text-xs italic text-zinc-500">
+                          &ldquo;{claim.statement}&rdquo;
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => decideClaim(claim.id, "approved")}
+                        className="btn-gradient inline-flex items-center gap-1 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => decideClaim(claim.id, "rejected")}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-400/30 bg-red-500/10 px-3.5 py-1.5 text-xs font-semibold text-red-200 hover:bg-red-500/20"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        Reject
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
             )}
+          </div>
 
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <h2 className="text-base font-semibold text-slate-900">
-                Claims review queue ({queue.length})
+          {isSuperAdmin && (
+            <div className="glass-card rounded-2xl p-6">
+              <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+                <Building2 className="h-4 w-4 text-zinc-200" />
+                Registered colleges ({colleges.length})
               </h2>
-              {queue.length === 0 ? (
-                <p className="mt-3 text-sm text-slate-500">
-                  No claims currently awaiting manual review.
-                </p>
-              ) : (
-                <div className="mt-4 divide-y divide-slate-100">
-                  {queue.map((claim) => (
-                    <div
-                      key={claim.id}
-                      className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div>
-                        <p className="text-sm font-semibold text-slate-900">
-                          {claim.found_item_title ?? "Found item"}{" "}
-                          <span className="font-normal text-slate-400">·</span>{" "}
-                          {claim.claimant_name ?? "Student"}
-                        </p>
-                        <p className="mt-0.5 text-xs text-slate-600">
-                          Status: {claim.status.replace("_", " ")} · Attempts:{" "}
-                          {claim.attempt_count}
-                        </p>
-                        {claim.statement && (
-                          <p className="mt-1 text-xs italic text-slate-500">
-                            &ldquo;{claim.statement}&rdquo;
-                          </p>
-                        )}
-                      </div>
-                      <div className="flex shrink-0 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => decideClaim(claim.id, "approved")}
-                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Approve
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => decideClaim(claim.id, "rejected")}
-                          className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-3.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
-                        >
-                          <XCircle className="h-3.5 w-3.5" />
-                          Reject
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
 
-            {isSuperAdmin && (
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
-                  <Building2 className="h-4 w-4 text-brand-600" />
-                  Registered colleges ({colleges.length})
-                </h2>
-
-                <form
-                  onSubmit={handleCreateCollege}
-                  className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5"
+              <form
+                onSubmit={handleCreateCollege}
+                className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5"
+              >
+                <input required value={collegeName} onChange={(e) => setCollegeName(e.target.value)} placeholder="College name" className="form-input px-3 py-2 text-sm" />
+                <input required value={collegeSlug} onChange={(e) => setCollegeSlug(e.target.value)} placeholder="slug (e.g. rvce)" className="form-input px-3 py-2 text-sm" />
+                <input value={collegeDomain} onChange={(e) => setCollegeDomain(e.target.value)} placeholder="domain (optional)" className="form-input px-3 py-2 text-sm" />
+                <input value={collegeCity} onChange={(e) => setCollegeCity(e.target.value)} placeholder="city (optional)" className="form-input px-3 py-2 text-sm" />
+                <button
+                  type="submit"
+                  disabled={creatingCollege}
+                  className="btn-gradient inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold"
                 >
-                  <input
-                    required
-                    value={collegeName}
-                    onChange={(e) => setCollegeName(e.target.value)}
-                    placeholder="College name"
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-600"
-                  />
-                  <input
-                    required
-                    value={collegeSlug}
-                    onChange={(e) => setCollegeSlug(e.target.value)}
-                    placeholder="slug (e.g. rvce)"
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-600"
-                  />
-                  <input
-                    value={collegeDomain}
-                    onChange={(e) => setCollegeDomain(e.target.value)}
-                    placeholder="domain (optional)"
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-600"
-                  />
-                  <input
-                    value={collegeCity}
-                    onChange={(e) => setCollegeCity(e.target.value)}
-                    placeholder="city (optional)"
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-600"
-                  />
-                  <button
-                    type="submit"
-                    disabled={creatingCollege}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
-                  >
-                    {creatingCollege && <Loader2 className="h-4 w-4 animate-spin" />}
-                    Add college
-                  </button>
-                </form>
+                  {creatingCollege && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Add college
+                </button>
+              </form>
 
-                <div className="mt-4 divide-y divide-slate-100">
-                  {colleges.map((c) => (
-                    <div key={c.id} className="flex items-center justify-between py-3">
-                      <div>
-                        <p className="text-sm font-semibold text-slate-900">{c.name}</p>
-                        <p className="text-xs text-slate-500">
-                          {c.slug}
-                          {c.domain ? ` · ${c.domain}` : ""}
-                          {c.city ? ` · ${c.city}` : ""}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => toggleCollege(c.id, !c.is_active)}
-                        className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        {c.is_active ? "Deactivate" : "Activate"}
-                      </button>
+              <div className="mt-4 divide-y divide-white/10">
+                {colleges.map((c) => (
+                  <div key={c.id} className="flex items-center justify-between py-3">
+                    <div>
+                      <p className="text-sm font-semibold text-white">{c.name}</p>
+                      <p className="text-xs text-zinc-400">
+                        {c.slug}
+                        {c.domain ? ` · ${c.domain}` : ""}
+                        {c.city ? ` · ${c.city}` : ""}
+                      </p>
                     </div>
-                  ))}
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => toggleCollege(c.id, !c.is_active)}
+                      className="btn-outline-glass rounded-lg px-3 py-1 text-xs font-medium"
+                    >
+                      {c.is_active ? "Deactivate" : "Activate"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="glass-card rounded-2xl p-6">
+            <h2 className="text-base font-semibold text-white">Recent audit logs ({logs.length})</h2>
+            {logs.length === 0 ? (
+              <p className="mt-3 text-sm text-zinc-500">No audit records yet.</p>
+            ) : (
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-white/10 text-zinc-500">
+                    <tr>
+                      <th className="py-2 pr-4 font-medium">Action</th>
+                      <th className="py-2 pr-4 font-medium">Entity</th>
+                      <th className="py-2 font-medium">Timestamp</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5 text-zinc-300">
+                    {logs.map((log) => (
+                      <tr key={log.id}>
+                        <td className="py-2 pr-4 font-medium text-white">{log.action}</td>
+                        <td className="py-2 pr-4">{log.entity_type}</td>
+                        <td className="py-2 text-zinc-500">
+                          {new Date(log.created_at).toLocaleString()}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
-
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <h2 className="text-base font-semibold text-slate-900">
-                Recent audit logs ({logs.length})
-              </h2>
-              {logs.length === 0 ? (
-                <p className="mt-3 text-sm text-slate-500">No audit records yet.</p>
-              ) : (
-                <div className="mt-3 overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b border-slate-200 text-slate-500">
-                      <tr>
-                        <th className="py-2 pr-4 font-medium">Action</th>
-                        <th className="py-2 pr-4 font-medium">Entity</th>
-                        <th className="py-2 font-medium">Timestamp</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {logs.map((log) => (
-                        <tr key={log.id}>
-                          <td className="py-2 pr-4 font-medium">{log.action}</td>
-                          <td className="py-2 pr-4">{log.entity_type}</td>
-                          <td className="py-2 text-slate-500">
-                            {new Date(log.created_at).toLocaleString()}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </>
-        )}
-      </div>
-    </section>
+          </div>
+        </>
+      )}
+    </div>
   );
 }

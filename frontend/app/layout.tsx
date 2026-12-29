@@ -1,19 +1,24 @@
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import { Navbar } from "@/components/navbar";
+import { AmbientBackground } from "@/components/ambient-background";
 import "./globals.css";
 
-const inter = Inter({ subsets: ["latin"] });
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
 export const metadata: Metadata = {
   title: "FindIt — AI-Powered Campus Lost & Found",
   description:
-    "Connect found belongings with their rightful owners using Gemma 4 image understanding and secure ownership verification.",
+    "Multi-college campus lost-and-found platform powered by Google Gemma 4 and verified ownership claims.",
   manifest: "/manifest.json",
+  icons: {
+    icon: "/icon.svg",
+    apple: "/icon.svg",
+  },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#4338ca",
+  themeColor: "#09090b",
   width: "device-width",
   initialScale: 1,
 };
@@ -24,17 +29,14 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body className={inter.className}>
-        <div className="flex min-h-screen flex-col">
+    <html lang="en" className={inter.variable}>
+      <body className={`${inter.className} min-h-screen antialiased`}>
+        <AmbientBackground />
+        <div className="relative z-10 flex min-h-screen flex-col">
           <Navbar />
-          <main className="flex-1">{children}</main>
-          <footer className="border-t border-slate-200 bg-white py-6">
-            <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 text-xs text-slate-500 sm:flex-row sm:px-6">
-              <p>FindIt — Multi-college Campus Lost &amp; Found Platform</p>
-              <p>Phase 1 Foundation</p>
-            </div>
-          </footer>
+          <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-8 sm:py-8 lg:px-12">
+            {children}
+          </main>
         </div>
       </body>
     </html>

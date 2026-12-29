@@ -3,14 +3,7 @@
 import Link from "next/link";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import {
-  Bell,
-  CheckCheck,
-  CheckCircle2,
-  Loader2,
-  MessageSquareLock,
-  Send,
-} from "lucide-react";
+import { Bell, CheckCheck, CheckCircle2, Loader2, MessageSquareLock, Send } from "lucide-react";
 import {
   apiFetch,
   ApiError,
@@ -47,9 +40,7 @@ function MessagesContent() {
       ]);
       setConversations(convs);
       setNotifications(notifs);
-      if (!activeClaimId && convs.length > 0) {
-        setActiveClaimId(convs[0].claim_id);
-      }
+      if (!activeClaimId && convs.length > 0) setActiveClaimId(convs[0].claim_id);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -73,17 +64,12 @@ function MessagesContent() {
   }, []);
 
   useEffect(() => {
-    if (user) {
-      loadInbox();
-    } else if (!authLoading) {
-      setLoading(false);
-    }
+    if (user) loadInbox();
+    else if (!authLoading) setLoading(false);
   }, [user, authLoading, loadInbox]);
 
   useEffect(() => {
-    if (user && activeClaimId) {
-      loadThread(activeClaimId);
-    }
+    if (user && activeClaimId) loadThread(activeClaimId);
   }, [user, activeClaimId, loadThread]);
 
   async function handleSend(e: React.FormEvent) {
@@ -94,10 +80,7 @@ function MessagesContent() {
     try {
       const created = await apiFetch<MessageRecord>(
         `/notifications/conversations/${activeClaimId}/messages`,
-        {
-          method: "POST",
-          body: JSON.stringify({ body: draft.trim() }),
-        }
+        { method: "POST", body: JSON.stringify({ body: draft.trim() }) }
       );
       setMessages((prev) => [...prev, created]);
       setDraft("");
@@ -133,44 +116,36 @@ function MessagesContent() {
 
   if (!authLoading && !user) {
     return (
-      <section className="mx-auto max-w-xl px-4 py-16 text-center sm:px-6">
-        <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-          <h1 className="text-2xl font-bold text-slate-900">Sign in required</h1>
-          <p className="mt-2 text-sm text-slate-600">
-            Sign in to access verified in-app messages and notifications.
-          </p>
-          <Link
-            href="/login"
-            className="mt-6 inline-block rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700"
-          >
-            Go to sign in
-          </Link>
-        </div>
+      <section className="glass-card mx-auto my-12 max-w-xl rounded-2xl p-10 text-center">
+        <h1 className="text-2xl font-bold text-white">Sign in required</h1>
+        <p className="mt-2 text-sm text-zinc-400">
+          Sign in to access verified in-app messages and notifications.
+        </p>
+        <Link href="/login" className="btn-gradient mt-6 inline-block rounded-lg px-5 py-2.5 text-sm font-semibold">
+          Go to sign in
+        </Link>
       </section>
     );
   }
 
   return (
-    <section className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
+    <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
             Secure Messages &amp; Notifications
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Messaging is unlocked only for verified claims. Phone numbers and email
-            addresses are never shared.
+          <p className="mt-1 text-sm text-zinc-400">
+            Unlocked only for verified claims. Phone numbers and emails are never shared.
           </p>
         </div>
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1">
+        <div className="inline-flex rounded-full border border-white/10 bg-white/[0.03] p-1">
           <button
             type="button"
             onClick={() => setTab("messages")}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition",
-              tab === "messages"
-                ? "bg-brand-600 text-white"
-                : "text-slate-600 hover:bg-slate-50"
+              "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition",
+              tab === "messages" ? "bg-white/15 text-white" : "text-zinc-400 hover:text-zinc-100"
             )}
           >
             <MessageSquareLock className="h-3.5 w-3.5" />
@@ -180,10 +155,10 @@ function MessagesContent() {
             type="button"
             onClick={() => setTab("notifications")}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition",
+              "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition",
               tab === "notifications"
-                ? "bg-brand-600 text-white"
-                : "text-slate-600 hover:bg-slate-50"
+                ? "bg-white/15 text-white"
+                : "text-zinc-400 hover:text-zinc-100"
             )}
           >
             <Bell className="h-3.5 w-3.5" />
@@ -193,34 +168,27 @@ function MessagesContent() {
       </div>
 
       {notice && (
-        <div
-          role="status"
-          className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
-        >
+        <div role="status" className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
           {notice}
         </div>
       )}
       {error && (
-        <div
-          role="alert"
-          className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
-        >
+        <div role="alert" className="rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
           {error}
         </div>
       )}
 
       {loading ? (
-        <p className="mt-6 text-sm text-slate-500">Loading inbox…</p>
+        <p className="text-sm text-zinc-500">Loading inbox…</p>
       ) : tab === "messages" ? (
-        <div className="mt-6 grid gap-4 md:grid-cols-[300px_1fr]">
-          <aside className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
-            <h2 className="px-2 pb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+        <div className="grid gap-4 md:grid-cols-[300px_1fr]">
+          <aside className="glass-card rounded-2xl p-3">
+            <h2 className="px-2 pb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
               Verified conversations
             </h2>
             {conversations.length === 0 ? (
-              <p className="px-2 py-4 text-xs text-slate-500">
-                No approved claims yet. Messaging unlocks automatically once a claim is
-                verified.
+              <p className="px-2 py-4 text-xs text-zinc-500">
+                No verified claims yet. Messaging unlocks automatically once ownership is verified.
               </p>
             ) : (
               <div className="space-y-1">
@@ -232,20 +200,16 @@ function MessagesContent() {
                     className={cn(
                       "w-full rounded-xl p-3 text-left transition",
                       activeClaimId === conv.claim_id
-                        ? "bg-brand-50 ring-1 ring-brand-200"
-                        : "hover:bg-slate-50"
+                        ? "border border-white/20 bg-white/[0.08]"
+                        : "hover:bg-white/[0.04]"
                     )}
                   >
-                    <p className="truncate text-sm font-semibold text-slate-900">
+                    <p className="truncate text-sm font-semibold text-white">
                       {conv.found_item_title}
                     </p>
-                    <p className="mt-0.5 text-xs text-slate-600">
-                      With: {conv.counterpart_name}
-                    </p>
+                    <p className="mt-0.5 text-xs text-zinc-400">With: {conv.counterpart_name}</p>
                     {conv.last_message && (
-                      <p className="mt-1 truncate text-[11px] text-slate-400">
-                        {conv.last_message}
-                      </p>
+                      <p className="mt-1 truncate text-[11px] text-zinc-500">{conv.last_message}</p>
                     )}
                   </button>
                 ))}
@@ -253,15 +217,15 @@ function MessagesContent() {
             )}
           </aside>
 
-          <div className="flex min-h-[420px] flex-col rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="glass-card flex min-h-[440px] flex-col rounded-2xl">
             {activeConv ? (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-5 py-4">
                   <div>
-                    <h2 className="text-base font-semibold text-slate-900">
+                    <h2 className="text-base font-semibold text-white">
                       {activeConv.found_item_title}
                     </h2>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-zinc-400">
                       {activeConv.counterpart_name} · Item status:{" "}
                       <span className="capitalize">{activeConv.item_status}</span>
                     </p>
@@ -270,7 +234,7 @@ function MessagesContent() {
                     <button
                       type="button"
                       onClick={() => handleMarkReturned(activeConv.claim_id)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                      className="btn-outline-glass inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       Mark returned
@@ -280,29 +244,26 @@ function MessagesContent() {
 
                 <div className="flex-1 space-y-3 overflow-y-auto p-5">
                   {messages.length === 0 ? (
-                    <p className="text-center text-xs text-slate-500">
+                    <p className="text-center text-xs text-zinc-500">
                       Say hello to coordinate a safe pickup on campus.
                     </p>
                   ) : (
                     messages.map((m) => (
                       <div
                         key={m.id}
-                        className={cn(
-                          "flex flex-col",
-                          m.is_mine ? "items-end" : "items-start"
-                        )}
+                        className={cn("flex flex-col", m.is_mine ? "items-end" : "items-start")}
                       >
                         <div
                           className={cn(
                             "max-w-[80%] rounded-2xl px-4 py-2.5 text-sm",
                             m.is_mine
-                              ? "bg-brand-600 text-white"
-                              : "bg-slate-100 text-slate-900"
+                              ? "bg-gradient-to-b from-white to-zinc-300 text-zinc-950"
+                              : "border border-white/10 bg-white/[0.06] text-zinc-100"
                           )}
                         >
                           {m.body}
                         </div>
-                        <span className="mt-1 px-1 text-[10px] text-slate-400">
+                        <span className="mt-1 px-1 text-[10px] text-zinc-500">
                           {m.is_mine ? "You" : m.sender_name} ·{" "}
                           {new Date(m.created_at).toLocaleTimeString([], {
                             hour: "2-digit",
@@ -316,33 +277,29 @@ function MessagesContent() {
 
                 <form
                   onSubmit={handleSend}
-                  className="flex items-center gap-2 border-t border-slate-200 p-4"
+                  className="flex items-center gap-2 border-t border-white/10 p-4"
                 >
                   <input
                     type="text"
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     placeholder="Coordinate campus pickup location and time…"
-                    className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+                    className="form-input flex-1 px-3.5 py-2 text-sm"
                   />
                   <button
                     type="submit"
                     disabled={sending || !draft.trim()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
+                    className="btn-gradient inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold"
                   >
-                    {sending ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Send className="h-4 w-4" />
-                    )}
+                    {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                     Send
                   </button>
                 </form>
               </>
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center p-10 text-center">
-                <MessageSquareLock className="h-10 w-10 text-slate-300" />
-                <p className="mt-3 text-sm font-medium text-slate-700">
+                <MessageSquareLock className="h-10 w-10 text-zinc-600" />
+                <p className="mt-3 text-sm font-medium text-zinc-300">
                   Select a verified conversation
                 </p>
               </div>
@@ -350,16 +307,14 @@ function MessagesContent() {
           </div>
         </div>
       ) : (
-        <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="glass-card rounded-2xl p-6">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-slate-900">
-              Recent notifications
-            </h2>
+            <h2 className="text-base font-semibold text-white">Recent notifications</h2>
             {unreadCount > 0 && (
               <button
                 type="button"
                 onClick={handleMarkAllRead}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                className="btn-outline-glass inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium"
               >
                 <CheckCheck className="h-3.5 w-3.5" />
                 Mark all read
@@ -367,26 +322,19 @@ function MessagesContent() {
             )}
           </div>
           {notifications.length === 0 ? (
-            <p className="mt-4 text-sm text-slate-500">No notifications yet.</p>
+            <p className="mt-4 text-sm text-zinc-500">No notifications yet.</p>
           ) : (
-            <ul className="mt-4 divide-y divide-slate-100">
+            <ul className="mt-4 divide-y divide-white/10">
               {notifications.map((n) => (
                 <li key={n.id} className="py-3">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p
-                        className={cn(
-                          "text-sm",
-                          n.is_read
-                            ? "font-medium text-slate-700"
-                            : "font-semibold text-slate-900"
-                        )}
-                      >
+                      <p className={cn("text-sm", n.is_read ? "font-medium text-zinc-300" : "font-semibold text-white")}>
                         {n.title}
                       </p>
-                      <p className="mt-0.5 text-xs text-slate-600">{n.body}</p>
+                      <p className="mt-0.5 text-xs text-zinc-400">{n.body}</p>
                     </div>
-                    <span className="shrink-0 text-[10px] text-slate-400">
+                    <span className="shrink-0 text-[10px] text-zinc-500">
                       {new Date(n.created_at).toLocaleDateString()}
                     </span>
                   </div>
@@ -396,13 +344,13 @@ function MessagesContent() {
           )}
         </div>
       )}
-    </section>
+    </div>
   );
 }
 
 export default function MessagesPage() {
   return (
-    <Suspense fallback={<div className="mx-auto max-w-6xl px-4 py-12 text-sm text-slate-500">Loading messages…</div>}>
+    <Suspense fallback={<div className="py-12 text-sm text-zinc-500">Loading messages…</div>}>
       <MessagesContent />
     </Suspense>
   );

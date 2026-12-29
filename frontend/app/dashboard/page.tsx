@@ -8,8 +8,8 @@ import { useAuth } from "@/hooks/use-auth";
 
 const ROLE_LABELS = {
   student: "Student",
-  college_admin: "College Administrator",
-  super_admin: "Platform Super Administrator",
+  college_admin: "College Admin",
+  super_admin: "Developer Super Admin",
 } as const;
 
 const quickActions = [

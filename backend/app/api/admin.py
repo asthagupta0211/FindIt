@@ -336,6 +336,15 @@ async def list_users(
     rows = resp.data or []
     college_map = _college_name_map([str(r.get("college_id") or "") for r in rows])
 
+    role_rank = {
+        UserRole.SUPER_ADMIN.value: 0,
+        UserRole.COLLEGE_ADMIN.value: 1,
+        UserRole.STUDENT.value: 2,
+    }
+    rows.sort(
+        key=lambda r: (role_rank.get(r.get("role"), 9), (r.get("full_name") or "").lower())
+    )
+
     return [
         AdminUserItem(
             id=r["id"],

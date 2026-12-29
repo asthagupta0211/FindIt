@@ -170,7 +170,7 @@ export default function LoginPage() {
 
         <div className="mt-6 border-t border-white/10 pt-5">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-            Instant Demo Accounts (Parul Institute)
+            Instant Demo Accounts (Parul University)
           </p>
           <div className="mt-3 grid gap-2">
             {DEMO_ACCOUNTS.map((acct) => (

@@ -18,7 +18,7 @@ const baseNavLinks = [
 const ROLE_LABELS = {
   student: "Student",
   college_admin: "College Admin",
-  super_admin: "Super Admin",
+  super_admin: "Developer Super Admin",
 } as const;
 
 export function Navbar() {

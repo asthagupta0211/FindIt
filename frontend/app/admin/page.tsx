@@ -30,7 +30,7 @@ type AdminTab = "claims" | "users" | "items" | "colleges" | "logs";
 const ROLE_LABELS = {
   student: "Student",
   college_admin: "College Admin",
-  super_admin: "Super Admin",
+  super_admin: "Developer Super Admin",
 } as const;
 
 const MODERATION_STATUSES = [
@@ -262,7 +262,7 @@ export default function AdminPage() {
         <div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs font-semibold text-zinc-200">
             <Shield className="h-3.5 w-3.5" />
-            {isSuperAdmin ? "Platform Super Admin" : "College Administrator"}
+            {isSuperAdmin ? "Developer Super Admin" : "College Admin"}
           </span>
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
             Administration Console
@@ -414,8 +414,8 @@ export default function AdminPage() {
               </h2>
               <p className="mt-1 text-xs text-zinc-400">
                 {isSuperAdmin
-                  ? "As Platform Super Admin, you can assign roles and suspend or reactivate accounts."
-                  : "As College Admin, you can suspend or reactivate student accounts in your college."}
+                  ? "Hierarchy: Developer Super Admin → College Admin → Student. You can assign roles and suspend or reactivate accounts."
+                  : "Hierarchy: Developer Super Admin → College Admin → Student. You can suspend or reactivate student accounts in your college."}
               </p>
               <div className="mt-4 overflow-x-auto">
                 <table className="w-full text-left text-xs">
@@ -456,9 +456,9 @@ export default function AdminPage() {
                                 }
                                 className="form-input py-1 pl-2 pr-6 text-xs"
                               >
-                                <option value="student">Student</option>
+                                <option value="super_admin">Developer Super Admin</option>
                                 <option value="college_admin">College Admin</option>
-                                <option value="super_admin">Super Admin</option>
+                                <option value="student">Student</option>
                               </select>
                             ) : (
                               <span className="rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-medium text-zinc-200">

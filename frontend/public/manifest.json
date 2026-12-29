@@ -1,0 +1,10 @@
+{
+  "name": "FindIt — Campus Lost & Found",
+  "short_name": "FindIt",
+  "description": "AI-powered campus lost-and-found platform with secure ownership verification.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#4338ca",
+  "icons": []
+}

@@ -1,0 +1,156 @@
+"""Authentication and college selection routes (Phase 1)."""
+
+from fastapi import APIRouter, Depends, status
+
+from app.core.exceptions import AppError, ForbiddenError
+from app.core.logging import get_logger
+from app.core.security import get_current_user
+from app.database.models import Tables, UserRole
+from app.database.supabase import get_supabase_admin_client, get_supabase_client
+from app.schemas.auth import (
+    AuthSessionResponse,
+    CollegeSummary,
+    LoginRequest,
+    RegisterRequest,
+    UserProfileResponse,
+)
+from app.schemas.common import MessageResponse
+
+logger = get_logger(__name__)
+router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+
+@router.get("/colleges", response_model=list[CollegeSummary])
+async def list_active_colleges() -> list[CollegeSummary]:
+    """List active registered colleges for the registration selector."""
+    client = get_supabase_client()
+    resp = (
+        client.table(Tables.COLLEGES)
+        .select("id, name, slug, domain, city, state, country")
+        .eq("is_active", True)
+        .order("name")
+        .execute()
+    )
+    return [CollegeSummary(**row) for row in (resp.data or [])]
+
+
+@router.post(
+    "/register",
+    response_model=MessageResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def register_student(payload: RegisterRequest) -> MessageResponse:
+    """Register a new student account scoped to an active college."""
+    admin_client = get_supabase_admin_client()
+
+    # Verify target college exists and is active
+    college_resp = (
+        admin_client.table(Tables.COLLEGES)
+        .select("id, name, domain, is_active")
+        .eq("id", str(payload.college_id))
+        .maybe_single()
+        .execute()
+    )
+    college = college_resp.data if college_resp else None
+    if not college or not college.get("is_active"):
+        raise AppError("Selected college is not available.", status_code=status.HTTP_404_NOT_FOUND)
+
+    try:
+        auth_resp = admin_client.auth.admin.create_user(
+            {
+                "email": payload.email,
+                "password": payload.password,
+                "email_confirm": False,
+                "user_metadata": {
+                    "full_name": payload.full_name,
+                    "college_id": str(payload.college_id),
+                },
+            }
+        )
+    except Exception as exc:
+        logger.warning("Registration failed for %s: %s", payload.email, exc)
+        raise AppError(
+            "Unable to register account. The email may already be in use.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        ) from exc
+
+    auth_user = getattr(auth_resp, "user", None)
+    if not auth_user:
+        raise AppError("Account creation failed.", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    try:
+        admin_client.table(Tables.USER_PROFILES).insert(
+            {
+                "id": str(auth_user.id),
+                "college_id": str(payload.college_id),
+                "email": payload.email.lower(),
+                "full_name": payload.full_name.strip(),
+                "student_id": payload.student_id.strip() if payload.student_id else None,
+                "department": payload.department.strip() if payload.department else None,
+                "role": UserRole.STUDENT.value,
+                "is_verified": False,
+                "is_active": True,
+            }
+        ).execute()
+    except Exception as exc:
+        logger.error("Profile creation failed for %s; rolling back auth user: %s", auth_user.id, exc)
+        try:
+            admin_client.auth.admin.delete_user(str(auth_user.id))
+        except Exception:
+            pass
+        raise AppError(
+            "Could not initialize user profile.",
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        ) from exc
+
+    return MessageResponse(
+        message="Account created. Please verify your college email if required by your campus before signing in."
+    )
+
+
+@router.post("/login", response_model=AuthSessionResponse)
+async def login(payload: LoginRequest) -> AuthSessionResponse:
+    """Authenticate a user via Supabase Auth and return session tokens + profile."""
+    client = get_supabase_client()
+    try:
+        auth_resp = client.auth.sign_in_with_password(
+            {"email": payload.email, "password": payload.password}
+        )
+    except Exception as exc:
+        raise AppError(
+            "Invalid email or password.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            code="invalid_credentials",
+        ) from exc
+
+    session = getattr(auth_resp, "session", None)
+    auth_user = getattr(auth_resp, "user", None)
+    if not session or not auth_user:
+        raise AppError("Invalid email or password.", status_code=status.HTTP_401_UNAUTHORIZED)
+
+    admin_client = get_supabase_admin_client()
+    profile_resp = (
+        admin_client.table(Tables.USER_PROFILES)
+        .select("id, email, full_name, role, college_id, student_id, department, is_verified, is_active")
+        .eq("id", str(auth_user.id))
+        .maybe_single()
+        .execute()
+    )
+    profile = profile_resp.data if profile_resp else None
+    if not profile:
+        raise AppError("User profile not found.", status_code=status.HTTP_404_NOT_FOUND)
+    if not profile.get("is_active", True):
+        raise ForbiddenError("Account has been deactivated.")
+
+    return AuthSessionResponse(
+        access_token=session.access_token,
+        refresh_token=session.refresh_token,
+        expires_in=session.expires_in,
+        user=UserProfileResponse(**profile),
+    )
+
+
+@router.get("/me", response_model=UserProfileResponse)
+async def get_me(current_user: dict = Depends(get_current_user)) -> UserProfileResponse:
+    """Return the currently authenticated user's profile."""
+    return UserProfileResponse(**current_user)

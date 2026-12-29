@@ -1,0 +1,43 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { apiFetch, type UserProfile } from "@/lib/api";
+
+export function useAuth() {
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const refreshUser = useCallback(async () => {
+    const token =
+      typeof window !== "undefined"
+        ? window.localStorage.getItem("findit_access_token")
+        : null;
+    if (!token) {
+      setUser(null);
+      setLoading(false);
+      return;
+    }
+    try {
+      const profile = await apiFetch<UserProfile>("/auth/me");
+      setUser(profile);
+    } catch {
+      setUser(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshUser();
+  }, [refreshUser]);
+
+  const logout = useCallback(() => {
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem("findit_access_token");
+      window.localStorage.removeItem("findit_refresh_token");
+    }
+    setUser(null);
+  }, []);
+
+  return { user, loading, refreshUser, logout };
+}

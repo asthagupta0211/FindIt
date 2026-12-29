@@ -82,12 +82,15 @@ async def register_student(payload: RegisterRequest) -> MessageResponse:
     if not college or not college.get("is_active"):
         raise AppError("Selected college is not available.", status_code=status.HTTP_404_NOT_FOUND)
 
+    # Auto-confirm when college has no restricted email_domains (e.g. demo campus)
+    auto_confirm = len(college.get("email_domains") or []) == 0
+
     try:
         auth_resp = admin_client.auth.admin.create_user(
             {
                 "email": payload.email,
                 "password": payload.password,
-                "email_confirm": False,
+                "email_confirm": auto_confirm,
                 "user_metadata": {
                     "full_name": payload.full_name,
                     "college_id": str(payload.college_id),
@@ -114,7 +117,7 @@ async def register_student(payload: RegisterRequest) -> MessageResponse:
                 "full_name": payload.full_name.strip(),
                 "student_id_code": payload.student_id.strip() if payload.student_id else None,
                 "role": UserRole.STUDENT.value,
-                "email_verified": False,
+                "email_verified": auto_confirm,
                 "is_suspended": False,
             },
             on_conflict="id",
@@ -130,6 +133,10 @@ async def register_student(payload: RegisterRequest) -> MessageResponse:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         ) from exc
 
+    if auto_confirm:
+        return MessageResponse(
+            message="Account created and ready! You can sign in now."
+        )
     return MessageResponse(
         message="Account created. Please verify your college email if required by your campus before signing in."
     )

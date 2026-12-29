@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { LogOut, MapPin, MessageSquareLock, ShieldCheck, Sparkles, Camera, FileSearch, Loader2 } from "lucide-react";
 import { apiFetch, getCachedData, setCachedData, type MyItemsResponse } from "@/lib/api";
@@ -46,12 +47,20 @@ const quickActions = [
 ];
 
 export default function DashboardPage() {
+  const router = useRouter();
   const { user, loading, logout } = useAuth();
+  const isAdmin = user?.role === "college_admin" || user?.role === "super_admin";
   const [items, setItems] = useState<MyItemsResponse | null>(null);
   const [itemsError, setItemsError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!user) return;
+    if (!loading && isAdmin) {
+      router.replace("/admin");
+    }
+  }, [loading, isAdmin, router]);
+
+  useEffect(() => {
+    if (!user || isAdmin) return;
     let active = true;
     const cached = getCachedData<MyItemsResponse>("my_items");
     if (cached) setItems(cached);
@@ -68,9 +77,9 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [user, isAdmin]);
 
-  if (loading) {
+  if (loading || isAdmin) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
         <div className="inline-flex items-center gap-2 text-sm text-zinc-400">

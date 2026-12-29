@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 
 
 class AdminOverviewStats(BaseModel):
@@ -99,6 +99,10 @@ class CollegeCreateRequest(BaseModel):
     city: Optional[str] = Field(default=None, max_length=80)
     state: Optional[str] = Field(default=None, max_length=80)
     country: str = Field(default="IN", max_length=80)
+    # Optional: create initial College Admin account at the same time
+    admin_name: Optional[str] = Field(default=None, max_length=120)
+    admin_email: Optional[EmailStr] = None
+    admin_password: Optional[str] = Field(default=None, min_length=8, max_length=128)
 
 
 class CollegeAdminResponse(BaseModel):
@@ -111,6 +115,8 @@ class CollegeAdminResponse(BaseModel):
     country: str
     is_active: bool
     created_at: datetime
+    admin_email: Optional[str] = None
+    admin_created: bool = False
 
 
 class AdminBootstrapResponse(BaseModel):

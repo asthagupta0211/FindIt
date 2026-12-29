@@ -291,6 +291,8 @@ export interface CollegeAdminRecord {
   country: string;
   is_active: boolean;
   created_at: string;
+  admin_email?: string | null;
+  admin_created?: boolean;
 }
 
 export interface AdminBootstrapResponse {

@@ -34,6 +34,7 @@ function ScoreBar({ label, value }: { label: string; value: number }) {
 
 export default function MatchesPage() {
   const { user, loading: authLoading } = useAuth();
+  const isAdmin = user?.role === "college_admin" || user?.role === "super_admin";
   const [myItems, setMyItems] = useState<MyItemsResponse | null>(null);
   const [matches, setMatches] = useState<MatchCandidate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -69,9 +70,9 @@ export default function MatchesPage() {
   }, []);
 
   useEffect(() => {
-    if (user) loadData();
+    if (user && !isAdmin) loadData();
     else if (!authLoading) setLoading(false);
-  }, [user, authLoading, loadData]);
+  }, [user, isAdmin, authLoading, loadData]);
 
   async function runMatching(kind: "lost" | "found", itemId: string) {
     setRunningId(itemId);
@@ -99,6 +100,20 @@ export default function MatchesPage() {
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not dismiss match.");
     }
+  }
+
+  if (!authLoading && isAdmin) {
+    return (
+      <section className="glass-card mx-auto my-12 max-w-xl rounded-2xl p-10 text-center">
+        <h1 className="text-2xl font-bold text-white">Student page</h1>
+        <p className="mt-2 text-sm text-zinc-400">
+          AI match review is for student reports. Use the Admin Console to moderate claims and listings.
+        </p>
+        <Link href="/admin" className="btn-gradient mt-6 inline-block rounded-lg px-5 py-2.5 text-sm font-semibold">
+          Go to Admin Console
+        </Link>
+      </section>
+    );
   }
 
   if (!authLoading && !user) {

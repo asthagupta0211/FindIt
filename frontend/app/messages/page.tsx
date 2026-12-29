@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 
 function MessagesContent() {
   const { user, loading: authLoading } = useAuth();
+  const isAdmin = user?.role === "college_admin" || user?.role === "super_admin";
   const searchParams = useSearchParams();
   const initialClaimId = searchParams.get("claimId");
 
@@ -81,9 +82,9 @@ function MessagesContent() {
   }, []);
 
   useEffect(() => {
-    if (user) loadInbox();
+    if (user && !isAdmin) loadInbox();
     else if (!authLoading) setLoading(false);
-  }, [user, authLoading, loadInbox]);
+  }, [user, isAdmin, authLoading, loadInbox]);
 
   useEffect(() => {
     if (user && activeClaimId) loadThread(activeClaimId);
@@ -155,6 +156,20 @@ function MessagesContent() {
 
   const activeConv = conversations.find((c) => c.claim_id === activeClaimId) ?? null;
   const unreadCount = notifications.filter((n) => !n.is_read).length;
+
+  if (!authLoading && isAdmin) {
+    return (
+      <section className="glass-card mx-auto my-12 max-w-xl rounded-2xl p-10 text-center">
+        <h1 className="text-2xl font-bold text-white">Student page</h1>
+        <p className="mt-2 text-sm text-zinc-400">
+          Secure messaging is for verified claim participants. Use the Admin Console to manage claims, users, and listings.
+        </p>
+        <Link href="/admin" className="btn-gradient mt-6 inline-block rounded-lg px-5 py-2.5 text-sm font-semibold">
+          Go to Admin Console
+        </Link>
+      </section>
+    );
+  }
 
   if (!authLoading && !user) {
     return (

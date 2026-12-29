@@ -27,6 +27,7 @@ type LostItemFormValues = z.infer<typeof lostItemSchema>;
 
 export default function ReportLostPage() {
   const { user, loading: authLoading } = useAuth();
+  const isAdmin = user?.role === "college_admin" || user?.role === "super_admin";
   const [imagePath, setImagePath] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
   const [createdItem, setCreatedItem] = useState<LostItem | null>(null);
@@ -66,6 +67,20 @@ export default function ReportLostPage() {
           : "Could not submit lost item report. Check that the backend API is running."
       );
     }
+  }
+
+  if (!authLoading && isAdmin) {
+    return (
+      <section className="glass-card mx-auto my-12 max-w-xl rounded-2xl p-10 text-center">
+        <h1 className="text-2xl font-bold text-white">Student page</h1>
+        <p className="mt-2 text-sm text-zinc-400">
+          Reporting lost items is part of the student workspace. Manage listings and claims from the Admin Console.
+        </p>
+        <Link href="/admin" className="btn-gradient mt-6 inline-block rounded-lg px-5 py-2.5 text-sm font-semibold">
+          Go to Admin Console
+        </Link>
+      </section>
+    );
   }
 
   if (!authLoading && !user) {

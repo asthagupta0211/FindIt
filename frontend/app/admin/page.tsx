@@ -6,6 +6,8 @@ import {
   Building2,
   CheckCircle2,
   ClipboardList,
+  Eye,
+  EyeOff,
   Loader2,
   Package,
   RefreshCw,
@@ -69,6 +71,10 @@ export default function AdminPage() {
   const [slugEdited, setSlugEdited] = useState(false);
   const [collegeDomain, setCollegeDomain] = useState("");
   const [collegeCity, setCollegeCity] = useState("");
+  const [adminName, setAdminName] = useState("");
+  const [adminEmail, setAdminEmail] = useState("");
+  const [adminPassword, setAdminPassword] = useState("");
+  const [showAdminPassword, setShowAdminPassword] = useState(false);
   const [creatingCollege, setCreatingCollege] = useState(false);
   const [userSearch, setUserSearch] = useState("");
   const [itemSearch, setItemSearch] = useState("");
@@ -209,13 +215,16 @@ export default function AdminPage() {
     setError(null);
     setNotice(null);
     try {
-      await apiFetch("/admin/colleges", {
+      const created = await apiFetch<CollegeAdminRecord>("/admin/colleges", {
         method: "POST",
         body: JSON.stringify({
           name: collegeName.trim(),
           slug: collegeSlug.trim().toLowerCase(),
           domain: collegeDomain.trim() || null,
           city: collegeCity.trim() || null,
+          admin_name: adminName.trim() || null,
+          admin_email: adminEmail.trim() || null,
+          admin_password: adminPassword || null,
         }),
       });
       setCollegeName("");
@@ -223,8 +232,15 @@ export default function AdminPage() {
       setSlugEdited(false);
       setCollegeDomain("");
       setCollegeCity("");
-      setNotice("New college registered.");
-      await loadAdminData();
+      setAdminName("");
+      setAdminEmail("");
+      setAdminPassword("");
+      setNotice(
+        created.admin_created && created.admin_email
+          ? `Registered "${created.name}" and created College Admin login (${created.admin_email}).`
+          : `Registered "${created.name}".`
+      );
+      await loadAdminData(true);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not register college.");
     } finally {
@@ -648,47 +664,108 @@ export default function AdminPage() {
 
               <form
                 onSubmit={handleCreateCollege}
-                className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5"
+                className="mt-4 space-y-3 rounded-xl border border-white/10 bg-black/25 p-4"
               >
-                <input
-                  required
-                  value={collegeName}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setCollegeName(val);
-                    if (!slugEdited) {
-                      setCollegeSlug(
-                        val
-                          .toLowerCase()
-                          .replace(/[^a-z0-9]+/g, "-")
-                          .replace(/^-+|-+$/g, "")
-                          .slice(0, 80)
-                      );
-                    }
-                  }}
-                  placeholder="College name"
-                  className="form-input px-3 py-2 text-sm"
-                />
-                <input
-                  required
-                  value={collegeSlug}
-                  onChange={(e) => {
-                    setSlugEdited(true);
-                    setCollegeSlug(e.target.value);
-                  }}
-                  placeholder="slug (auto-generated)"
-                  className="form-input px-3 py-2 text-sm"
-                />
-                <input value={collegeDomain} onChange={(e) => setCollegeDomain(e.target.value)} placeholder="domain (optional)" className="form-input px-3 py-2 text-sm" />
-                <input value={collegeCity} onChange={(e) => setCollegeCity(e.target.value)} placeholder="city (optional)" className="form-input px-3 py-2 text-sm" />
-                <button
-                  type="submit"
-                  disabled={creatingCollege}
-                  className="btn-gradient inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold"
-                >
-                  {creatingCollege && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Add college
-                </button>
+                <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  1. College details
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <input
+                    required
+                    value={collegeName}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCollegeName(val);
+                      if (!slugEdited) {
+                        setCollegeSlug(
+                          val
+                            .toLowerCase()
+                            .replace(/[^a-z0-9]+/g, "-")
+                            .replace(/^-+|-+$/g, "")
+                            .slice(0, 80)
+                        );
+                      }
+                    }}
+                    placeholder="College name *"
+                    className="form-input px-3 py-2 text-sm"
+                  />
+                  <input
+                    required
+                    value={collegeSlug}
+                    onChange={(e) => {
+                      setSlugEdited(true);
+                      setCollegeSlug(e.target.value);
+                    }}
+                    placeholder="slug (auto-generated) *"
+                    className="form-input px-3 py-2 text-sm"
+                  />
+                  <input
+                    value={collegeDomain}
+                    onChange={(e) => setCollegeDomain(e.target.value)}
+                    placeholder="domain (optional)"
+                    className="form-input px-3 py-2 text-sm"
+                  />
+                  <input
+                    value={collegeCity}
+                    onChange={(e) => setCollegeCity(e.target.value)}
+                    placeholder="city (optional)"
+                    className="form-input px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div className="border-t border-white/10 pt-3">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    2. Initial College Admin account (optional)
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-zinc-500">
+                    Provide email and password (min 8 characters) to create this college&apos;s admin login immediately — auto-confirmed with no email verification required.
+                  </p>
+                  <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <input
+                      value={adminName}
+                      onChange={(e) => setAdminName(e.target.value)}
+                      placeholder="Admin full name"
+                      className="form-input px-3 py-2 text-sm"
+                    />
+                    <input
+                      type="email"
+                      value={adminEmail}
+                      onChange={(e) => setAdminEmail(e.target.value)}
+                      placeholder="Admin email (e.g. admin@college.ac.in)"
+                      className="form-input px-3 py-2 text-sm"
+                    />
+                    <div className="relative">
+                      <input
+                        type={showAdminPassword ? "text" : "password"}
+                        minLength={8}
+                        value={adminPassword}
+                        onChange={(e) => setAdminPassword(e.target.value)}
+                        placeholder="Admin password (min 8 chars)"
+                        className="form-input w-full py-2 pl-3 pr-9 text-sm"
+                      />
+                      <button
+                        type="button"
+                        aria-label={showAdminPassword ? "Hide password" : "Show password"}
+                        onClick={() => setShowAdminPassword((prev) => !prev)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200"
+                      >
+                        {showAdminPassword ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={creatingCollege}
+                      className="btn-gradient inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold"
+                    >
+                      {creatingCollege && <Loader2 className="h-4 w-4 animate-spin" />}
+                      Add college
+                    </button>
+                  </div>
+                </div>
               </form>
 
               <div className="mt-4 divide-y divide-white/10">

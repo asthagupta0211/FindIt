@@ -17,6 +17,7 @@ import { useAuth } from "@/hooks/use-auth";
 
 function ClaimsContent() {
   const { user, loading: authLoading } = useAuth();
+  const isAdmin = user?.role === "college_admin" || user?.role === "super_admin";
   const searchParams = useSearchParams();
   const foundItemIdParam = searchParams.get("foundItemId");
   const matchIdParam = searchParams.get("matchId");
@@ -56,9 +57,9 @@ function ClaimsContent() {
   }, []);
 
   useEffect(() => {
-    if (user) loadClaims();
+    if (user && !isAdmin) loadClaims();
     else if (!authLoading) setLoading(false);
-  }, [user, authLoading, loadClaims]);
+  }, [user, isAdmin, authLoading, loadClaims]);
 
   useEffect(() => {
     if (!user || !foundItemIdParam) {
@@ -151,6 +152,20 @@ function ClaimsContent() {
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not update item status.");
     }
+  }
+
+  if (!authLoading && isAdmin) {
+    return (
+      <section className="glass-card mx-auto my-12 max-w-xl rounded-2xl p-10 text-center">
+        <h1 className="text-2xl font-bold text-white">Student page</h1>
+        <p className="mt-2 text-sm text-zinc-400">
+          Use the Claims Queue inside the Admin Console to review, approve, or reject student claims.
+        </p>
+        <Link href="/admin" className="btn-gradient mt-6 inline-block rounded-lg px-5 py-2.5 text-sm font-semibold">
+          Go to Admin Console
+        </Link>
+      </section>
+    );
   }
 
   if (!authLoading && !user) {

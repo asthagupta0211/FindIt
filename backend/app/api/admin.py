@@ -941,6 +941,15 @@ async def register_college(
     current_user: dict = Depends(require_super_admin),
 ) -> CollegeAdminResponse:
     admin_client = get_supabase_admin_client()
+
+    has_admin_email = bool(payload.admin_email)
+    has_admin_password = bool(payload.admin_password)
+    if has_admin_email != has_admin_password:
+        raise AppError(
+            "Provide both admin email and password (min 8 characters) to create a College Admin, or leave both blank.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
     try:
         resp = (
             admin_client.table(Tables.COLLEGES)
@@ -963,13 +972,76 @@ async def register_college(
         ) from exc
 
     created = resp.data[0]
+    created_college_id = str(created["id"])
+    created_admin_email: str | None = None
+    admin_created = False
+
+    if has_admin_email and has_admin_password:
+        target_email = str(payload.admin_email).strip().lower()
+        target_name = (
+            payload.admin_name.strip()
+            if payload.admin_name and payload.admin_name.strip()
+            else f"{created['name']} Admin"
+        )
+        auth_user_id: str | None = None
+        try:
+            auth_resp = admin_client.auth.admin.create_user(
+                {
+                    "email": target_email,
+                    "password": payload.admin_password,
+                    "email_confirm": True,
+                    "user_metadata": {
+                        "full_name": target_name,
+                        "college_id": created_college_id,
+                    },
+                }
+            )
+            auth_user = getattr(auth_resp, "user", None)
+            if not auth_user:
+                raise RuntimeError("Auth user creation returned empty user.")
+            auth_user_id = str(auth_user.id)
+
+            admin_client.table(Tables.USER_PROFILES).upsert(
+                {
+                    "id": auth_user_id,
+                    "college_id": created_college_id,
+                    "email": target_email,
+                    "full_name": target_name,
+                    "role": UserRole.COLLEGE_ADMIN.value,
+                    "email_verified": True,
+                    "is_suspended": False,
+                },
+                on_conflict="id",
+            ).execute()
+            created_admin_email = target_email
+            admin_created = True
+        except Exception as exc:
+            logger.error("Failed to create initial college admin %s: %s", target_email, exc)
+            if auth_user_id:
+                try:
+                    admin_client.auth.admin.delete_user(auth_user_id)
+                except Exception:
+                    pass
+            try:
+                admin_client.table(Tables.COLLEGES).delete().eq("id", created_college_id).execute()
+            except Exception:
+                pass
+            raise AppError(
+                "Could not create College Admin account. That email may already be in use.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            ) from exc
+
     _write_audit_log(
         actor_id=str(current_user["id"]),
-        college_id=str(created["id"]),
+        college_id=created_college_id,
         action="college_registered",
         entity_type="colleges",
-        entity_id=str(created["id"]),
-        details={"name": created["name"], "slug": created["slug"]},
+        entity_id=created_college_id,
+        details={
+            "name": created["name"],
+            "slug": created["slug"],
+            "admin_email": created_admin_email,
+        },
         ip_address=_client_ip(request),
     )
     return CollegeAdminResponse(
@@ -982,6 +1054,8 @@ async def register_college(
         country=created.get("country") or "IN",
         is_active=bool(created.get("is_active", True)),
         created_at=created["created_at"],
+        admin_email=created_admin_email,
+        admin_created=admin_created,
     )
 
 
